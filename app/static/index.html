@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VoltProof —— 电路仿真实验助手</title>
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="board.css?v=0.4.0-i18n">
-<link rel="stylesheet" href="pcb.css?v=1">
+<link rel="stylesheet" href="board.css?v=0.4.1-ux">
+<link rel="stylesheet" href="pcb.css?v=2">
 <style>
   /* 统一主页：在画板骨架（board.css）上加第 4 列「对话面板」——
      左边画电路、右边讨论，共用项目里同一颗电路 */
@@ -82,6 +82,11 @@
   <button id="histBtn" data-i18n="hist" data-i18n-title="hist.tip" title="对话历史" class="hbtn">对话</button>
   </div>
 </header>
+<nav class="page-nav" data-i18n-aria="nav.group" aria-label="页面">
+  <span data-i18n="nav.workbench">工作台</span>
+  <a href="/draw.html" data-i18n="nav.draw" data-i18n-title="nav.drawTip" title="独立画板：拖放连线，直接仿真">画板</a>
+  <a href="/compare.html" data-i18n="nav.compare" data-i18n-title="nav.compareTip" title="同一个问题：直接问 AI，并对照仿真结果">同题对照</a>
+</nav>
 
 <div id="tabbar">
   <button class="btn primary" id="tabDrawBtn" data-i18n="tab.draw">📐 画布</button>
@@ -165,7 +170,9 @@
         <div id="pcbJobOut" class="hint" style="margin-top:6px"></div>
       </div>
     </div>
-    <div id="pcbView"><svg id="pcbSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700"></svg>
+    <div id="pcbView">
+      <div id="pcbEmpty" class="hint" data-i18n="pcb.emptyBoard">板图会显示在这里。先在左侧预检；KiCad、Java 和 Freerouting 都可用之后才能生成。这三样不在安装包里，缺了的话生成按钮会一直禁用。生成出来的板是实验性的，不能直接当作成品投产。</div>
+      <svg id="pcbSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700"></svg>
       <div id="pcbAdjustBar" style="display:none;gap:8px;align-items:center;padding:6px 14px;border-top:1px solid var(--line);flex-wrap:wrap">
         <span id="pcbAdjustCount" style="color:var(--acc);font-size:12.5px"></span>
         <span id="pcbSelOps" style="display:flex;gap:6px;align-items:center">
@@ -273,10 +280,10 @@
   </div>
 </div>
 
-<script src="i18n.js?v=0.4.0-i18n"></script>
-<script src="proof.js?v=0.4.0-i18n"></script>
-<script src="board.js?v=0.4.0-i18n"></script>
-<script src="pcb.js?v=0.4.0-i18n"></script>
+<script src="i18n.js?v=0.4.1-ux"></script>
+<script src="proof.js?v=0.4.1-ux"></script>
+<script src="board.js?v=0.4.1-ux"></script>
+<script src="pcb.js?v=0.4.1-ux"></script>
 <script>
 (() => {
 "use strict";
@@ -406,7 +413,7 @@ async function send() {
         VPBoard.reloadRounds();
       }
     }
-    else holder.innerHTML = `<div class="evidence"><div class="verdict fail">${escapeHtml(t('chat.fail'))}</div>${escapeHtml(tr((errEv && errEv.error) || t('chat.dropped')))}</div>`;
+    else holder.innerHTML = `<div class="evidence"><div class="verdict fail">${escapeHtml(t('chat.fail'))}</div><div>${escapeHtml(tr((errEv && errEv.error) || t('chat.dropped')))}</div>${modelSettingsLink(errEv && errEv.error)}</div>`;
   } catch (e) {
     holder.innerHTML = `<div class="evidence">${escapeHtml(t('chat.requestFail', {msg: e}))}</div>`;
   }
@@ -614,6 +621,11 @@ async function loadLlmConfig() {
   } catch (e) { llmKeyState.textContent = ''; }
 }
 
+function modelSettingsLink(raw) {
+  const shown = tr(raw || '');
+  if (!/模型设置|Model settings/.test(shown)) return '';
+  return `<div style="margin-top:8px"><button type="button" class="btn" data-open-model>${escapeHtml(t('nav.openModel'))}</button></div>`;
+}
 function openLlmDialog() {
   llmMsg.textContent = '';
   loadLlmConfig();
@@ -621,6 +633,10 @@ function openLlmDialog() {
 }
 
 llmBtn.addEventListener('click', openLlmDialog);
+document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('[data-open-model]')) openLlmDialog();
+});
+if (new URLSearchParams(location.search).get('open') === 'model') openLlmDialog();
 document.getElementById('llmCancelBtn').addEventListener('click', () => llmDialog.style.display = 'none');
 
 llmFetchModels.addEventListener('click', async () => {

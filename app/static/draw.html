@@ -5,12 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VoltProof 电路画板</title>
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="board.css?v=0.4.0-i18n">
+<link rel="stylesheet" href="board.css?v=0.4.1-ux">
 </head>
 <body data-title-key="doc.title.draw">
 <header>
   <h1 data-i18n="draw.h1">✏ VoltProof 电路画板</h1>
-  <a href="/" data-i18n="back.chat">← 返回对话</a>
   <input id="title" type="text" value="未命名电路" data-i18n-title="title.tip" title="电路名称（进入对话历史与实验报告）">
   <span style="flex:1"></span>
   <div class="lang-switch" role="group" data-i18n-aria="lang.group" aria-label="界面语言">
@@ -37,6 +36,11 @@
   <button class="btn primary" id="simBtn" data-i18n="sim.run">▶ 仿真</button>
   <button class="btn" id="aiBtn" disabled data-i18n="ai.explain" data-i18n-title="ai.explain.tip" title="用大模型解释最近一次仿真结果（不改电路）">AI 解读</button>
 </header>
+<nav class="page-nav" data-i18n-aria="nav.group" aria-label="页面">
+  <a href="/" data-i18n="back.workbench">← 返回工作台</a>
+  <span data-i18n="nav.draw">画板</span>
+  <a href="/compare.html" data-i18n="nav.compare" data-i18n-title="nav.compareTip" title="同一个问题：直接问 AI，并对照仿真结果">同题对照</a>
+</nav>
 
 <div id="main">
   <div id="palette"></div>
@@ -69,8 +73,8 @@
   <button class="btn" id="undoBtn" data-i18n="ai.undo" data-i18n-title="ai.undoTip" title="撤销最近一次 AI 应用，找回之前的画布">↶ 撤销AI</button>
 </div>
 
-<script src="i18n.js?v=0.4.0-i18n"></script>
-<script src="proof.js?v=0.4.0-i18n"></script>
-<script src="board.js?v=0.4.0-i18n"></script>
+<script src="i18n.js?v=0.4.1-ux"></script>
+<script src="proof.js?v=0.4.1-ux"></script>
+<script src="board.js?v=0.4.1-ux"></script>
 </body>
 </html>

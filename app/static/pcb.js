@@ -47,16 +47,28 @@
     const box = $('pcbCaps');
     try {
       const c = await api('/api/pcb/capabilities');
-      const dot = (ok, name, hint) =>
+      const dot = (ok, name) =>
         `<div class="pcbstage"><span class="${ok ? 'ok' : 'no'}">${ok ? '●' : '○'}</span>` +
-        `<span>${esc(name)}${ok ? '' : ' —— ' + esc(hint)}</span></div>`;
+        `<span>${esc(name)} — ${esc(ok ? tt('pcb.found') : tt('pcb.missing'))}</span></div>`;
+      const missing = [];
+      if (!c.kicad.found) missing.push(['KiCad', trs(c.kicad.hint)]);
+      if (!c.freerouting.found) missing.push(['Freerouting', trs(c.freerouting.hint)]);
+      if (!c.java.found) missing.push([tt('pcb.java'), trs(c.java.hint)]);
       box.innerHTML = '<b style="font-size:13.5px">' + esc(tt('pcb.tools')) + '</b>' +
-        dot(c.kicad.found, 'KiCad' + (c.kicad.version ? ' ' + c.kicad.version : ''), trs(c.kicad.hint)) +
-        dot(c.freerouting.found, tt('pcb.free', {ver: c.freerouting.version || tt('pcb.freeMissing')}), trs(c.freerouting.hint)) +
-        dot(c.java.found, tt('pcb.java'), trs(c.java.hint)) +
+        dot(c.kicad.found, 'KiCad' + (c.kicad.found && c.kicad.version ? ' ' + c.kicad.version : '')) +
+        dot(c.freerouting.found, c.freerouting.found
+          ? tt('pcb.free', {ver: c.freerouting.version || tt('pcb.freeMissing')})
+          : 'Freerouting') +
+        dot(c.java.found, tt('pcb.java')) +
         '<div class="hint" style="margin-top:6px">' + esc(tt('pcb.catalog', {n: c.catalog_entries})) +
         esc(c.available ? tt('pcb.ready') : tt('pcb.notReady')) +
-        '</div>';
+        (c.available ? '' : esc(tt('pcb.toolsShort'))) +
+        '</div>' +
+        (missing.length
+          ? '<details><summary>' + esc(tt('pcb.installToggle')) + '</summary>' +
+            missing.map(([name, hint]) => '<div class="pcbstage"><b>' + esc(name) + '</b><div class="hint">' + esc(hint) + '</div></div>').join('') +
+            '</details>'
+          : '');
     } catch (e) { box.innerHTML = '<span class="hint" style="color:var(--warn)">' + esc(tt('pcb.capFail', {msg: e.message})) + '</span>'; }
   }
 
@@ -82,7 +94,7 @@
       if (pre.current_board_stale)
         html += '<div style="color:#ffb27d;margin-top:6px">' + esc(trs(pre.current_board_reason)) + '</div>';
       if (!pre.tools_ready)
-        html += '<div style="color:var(--warn);margin-top:6px">' + esc(pre.tool_hints.map(trs).join('；')) + '</div>';
+        html += '<div class="hint" style="margin-top:6px">' + esc(tt('pcb.preflightTools')) + '</div>';
       // 端口候选：激励源网络默认勾选；普通输出端口可从全部网络手工添加
       allNets = (pre.nets || []).filter(n => n !== 'GND');
       const newSel = new Set([...selectedPorts].filter(p => allNets.includes(p)));
@@ -290,6 +302,7 @@
       for (const k in attrs) e.setAttribute(k, attrs[k]);
       return e;
     };
+    $('pcbView').classList.add('has-board');
     svg.innerHTML = '';
     svg.appendChild(el('rect', { x: 0, y: 0, width: 1000, height: 700, fill: '#0d1a14' })); // PCB 绿底暗色
     const g = el('g', {});

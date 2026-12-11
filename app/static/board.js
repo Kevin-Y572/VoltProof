@@ -903,8 +903,8 @@ function renderResult(d, stamp, quiet) {
     <div class="verdict ${d.verdict === "passed" ? "ok" : ""}">${VPProof.label(d)}　<span style="color:var(--dim);font-weight:400;font-size:12px">${d.analysis ? esc(tt("result.analysis", {name: anKey ? tt(anKey) : d.analysis})) + " · " : ""}${esc(tt("result.elapsed", {s: d.elapsed ?? "–"}))}</span></div>
     ${VPProof.checks(d)}${VPProof.details({...d, candidate_id:undefined})}
     ${d.errors && d.errors.length ? `<div class="errbox">${d.errors.map(x => esc(trs(x))).join("<br>")}${d.hint ? `<br><span class="h">↳ ${esc(trs(d.hint))}</span>` : ""}</div>` : ""}
-    ${chips ? `<div class="metrics">${chips}</div>` : ""}
     ${d.waveform_b64 ? `<img class="wave" src="data:image/png;base64,${d.waveform_b64}" alt="${esc(tt("chat.waveAlt"))}">` : ""}
+    ${chips ? `<div class="metrics">${chips}</div>` : ""}
     ${d.schematic_b64 ? `<img class="sch" src="data:image/png;base64,${d.schematic_b64}" alt="${esc(tt("chat.schAlt"))}">` : ""}
     <div id="interpBox"></div>
     ${ok ? `<div class="rowbtns">
