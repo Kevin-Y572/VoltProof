@@ -304,8 +304,115 @@ def _run_safety_filter_tests(tmp: Path) -> None:
                     {"skidl", "skidl.pyspice", "math"}) is True)
 
 
+def _run_ux_checks(tmp: Path) -> None:
+    """五个可用性修复：提示能看懂、页面互相找得到、静态图同时有输入和输出。"""
+    import matplotlib.pyplot as plt
+
+    from app import draw_api, i18n
+
+    tok = i18n.use("zh-CN")
+    zh = i18n.t("api.llm.private", host="api.deepseek.com", ip="198.18.0.1")
+    zh_loop = i18n.t("api.llm.loop")
+    i18n.reset(tok)
+    check("私有地址提示说明是网络检查并指向模型设置",
+          "不是电路" in zh and "网络地址安全检查" in zh and "模型设置" in zh
+          and "api.deepseek.com" in zh and "198.18.0.1" in zh)
+    check("localhost 提示同样说明是网络检查", "不是电路" in zh_loop and "模型设置" in zh_loop)
+    tok = i18n.use("en")
+    en = i18n.translate(zh)
+    en_loop = i18n.t("api.llm.loop")
+    i18n.reset(tok)
+    check("同一条私有地址提示在英文里仍指向 Model settings",
+          "not a circuit error" in en.lower() and "Model settings" in en and "198.18.0.1" in en)
+    check("localhost 英文提示指向 Model settings",
+          "not a circuit error" in en_loop.lower() and "Model settings" in en_loop)
+    os.environ.pop("VOLTPROOF_ALLOW_PRIVATE_LLM", None)
+    try:
+        llm.validate_base_url("http://198.18.0.1/v1")
+        refused_ip = ""
+    except llm.LLMError as exc:
+        refused_ip = str(exc)
+    try:
+        llm.validate_base_url("http://127.0.0.1:11434/v1")
+        refused_loop = False
+    except llm.LLMError:
+        refused_loop = True
+    check("保留地址检查没有放宽", "198.18.0.1" in refused_ip and "模型设置" in refused_ip)
+    check("环回地址检查没有放宽", refused_loop)
+
+    tok = i18n.use("zh-CN")
+    missing = draw_api._sim_hint(i18n.t("api.ngspice_missing", name="ngspice"))
+    wiring = draw_api._sim_hint("Error: unknown analysis foo")
+    i18n.reset(tok)
+    check("找不到 ngspice 时不叫人改连线",
+          "VOLTPROOF_NGSPICE" in missing and "安装 ngspice" in missing and "连线" not in missing)
+    check("其他仿真失败仍提示检查连线", "连线" in wiring)
+    tok = i18n.use("en")
+    missing_en = draw_api._sim_hint("Could not find the ngspice executable (ngspice)")
+    i18n.reset(tok)
+    check("英文缺 ngspice 提示安装而不是改电路",
+          "VOLTPROOF_NGSPICE" in missing_en and "wiring" not in missing_en.lower())
+
+    t = np.linspace(0, 0.004, 500)
+    both = measure.Traces(
+        time=t,
+        signals={"v(in)": np.sin(2 * np.pi * 1000 * t),
+                 "v(out)": 0.6 * np.sin(2 * np.pi * 1000 * t - 0.7)},
+        analysis="tran")
+    png = render_wave(both, tmp / "both-signals.png", title="both")
+    img = plt.imread(png)
+    rgb = img[..., :3]
+    blue_rows = np.any((rgb[..., 2] > 0.45) & (rgb[..., 2] > rgb[..., 0] + 0.15), axis=1)
+    orange_rows = np.any((rgb[..., 0] > 0.75) & (rgb[..., 1] > 0.35)
+                          & (rgb[..., 1] < 0.85) & (rgb[..., 2] < 0.4), axis=1)
+    check("默认静态图同时画出输入和输出",
+          int(blue_rows.sum()) > 8 and int(orange_rows.sum()) > 8,
+          f"{img.shape[1]}x{img.shape[0]} blue={int(blue_rows.sum())} orange={int(orange_rows.sum())}")
+    check("静态图矮到结果区放得下整段", img.shape[0] <= 320, str(img.shape[0]))
+
+    static = Path(__file__).resolve().parent.parent / "app" / "static"
+    index = (static / "index.html").read_text(encoding="utf-8")
+    draw = (static / "draw.html").read_text(encoding="utf-8")
+    compare = (static / "compare.html").read_text(encoding="utf-8")
+    pcb_js = (static / "pcb.js").read_text(encoding="utf-8")
+    board_js = (static / "board.js").read_text(encoding="utf-8")
+    check("工作台能去画板和同题对照",
+          'href="/draw.html"' in index and 'href="/compare.html"' in index)
+    check("画板返回工作台，中英文用同一条文案",
+          'data-i18n="back.workbench"' in draw and "返回对话" not in draw
+          and 'href="/compare.html"' in draw)
+    check("对照页能回工作台和画板，并展示失败原因",
+          'data-i18n="back.workbench"' in compare and 'href="/draw.html"' in compare
+          and "l.value.error" in compare)
+    preflight = pcb_js.split("async function doPreflight", 1)[1].split("function renderPorts", 1)[0]
+    check("预检不再把安装长文贴第二遍", "tool_hints" not in preflight)
+    caps_js = pcb_js.split("async function refreshCaps", 1)[1].split("async function doPreflight", 1)[0]
+    ready_at = caps_js.find("tt('pcb.notReady')")
+    short_at = caps_js.find("tt('pcb.toolsShort')")
+    between = caps_js[ready_at:short_at] if 0 <= ready_at < short_at else ""
+    messages = json.loads((static / "messages.json").read_text(encoding="utf-8"))
+    zh_ready = messages["pcb.notReady"]["zh-CN"]
+    zh_short = messages["pcb.toolsShort"]["zh-CN"]
+    en_ready = messages["pcb.notReady"]["en"]
+    en_short = messages["pcb.toolsShort"]["en"]
+    # 换行隔开两句。中文不靠多插空格：句号后直接换行，短说明本身也不以空格开头。
+    check("缺工具的两句英文不再粘成 disabled.KiCad",
+          "<br>" in between and "disabled.KiCad" not in (en_ready + "\n" + en_short)
+          and en_short.startswith("KiCad"))
+    check("中文两句之间不加空格",
+          not zh_short[:1].isspace() and (zh_ready + zh_short).find("。 ") < 0
+          and zh_ready.endswith("。") and zh_short.startswith("KiCad"))
+    rendered = board_js.split("function renderResult", 1)[1].split("async function runInterpret", 1)[0]
+    check("静态波形排在指标列表前面",
+          rendered.find("waveform_b64") < rendered.find('class="metrics"'))
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="cp_test_"))
+    try:
+        _run_ux_checks(tmp)
+    except Exception as exc:
+        check("可用性检查自身可运行", False, str(exc))
     # 过滤器不依赖仿真器；环境预检失败时也要留下这些结果。
     try:
         _run_safety_filter_tests(tmp)
