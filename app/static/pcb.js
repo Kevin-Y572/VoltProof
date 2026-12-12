@@ -62,7 +62,7 @@
         dot(c.java.found, tt('pcb.java')) +
         '<div class="hint" style="margin-top:6px">' + esc(tt('pcb.catalog', {n: c.catalog_entries})) +
         esc(c.available ? tt('pcb.ready') : tt('pcb.notReady')) +
-        (c.available ? '' : esc(tt('pcb.toolsShort'))) +
+        (c.available ? '' : '<br>' + esc(tt('pcb.toolsShort'))) +
         '</div>' +
         (missing.length
           ? '<details><summary>' + esc(tt('pcb.installToggle')) + '</summary>' +

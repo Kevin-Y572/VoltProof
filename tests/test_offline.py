@@ -386,6 +386,22 @@ def _run_ux_checks(tmp: Path) -> None:
           and "l.value.error" in compare)
     preflight = pcb_js.split("async function doPreflight", 1)[1].split("function renderPorts", 1)[0]
     check("预检不再把安装长文贴第二遍", "tool_hints" not in preflight)
+    caps_js = pcb_js.split("async function refreshCaps", 1)[1].split("async function doPreflight", 1)[0]
+    ready_at = caps_js.find("tt('pcb.notReady')")
+    short_at = caps_js.find("tt('pcb.toolsShort')")
+    between = caps_js[ready_at:short_at] if 0 <= ready_at < short_at else ""
+    messages = json.loads((static / "messages.json").read_text(encoding="utf-8"))
+    zh_ready = messages["pcb.notReady"]["zh-CN"]
+    zh_short = messages["pcb.toolsShort"]["zh-CN"]
+    en_ready = messages["pcb.notReady"]["en"]
+    en_short = messages["pcb.toolsShort"]["en"]
+    # 换行隔开两句。中文不靠多插空格：句号后直接换行，短说明本身也不以空格开头。
+    check("缺工具的两句英文不再粘成 disabled.KiCad",
+          "<br>" in between and "disabled.KiCad" not in (en_ready + "\n" + en_short)
+          and en_short.startswith("KiCad"))
+    check("中文两句之间不加空格",
+          not zh_short[:1].isspace() and (zh_ready + zh_short).find("。 ") < 0
+          and zh_ready.endswith("。") and zh_short.startswith("KiCad"))
     rendered = board_js.split("function renderResult", 1)[1].split("async function runInterpret", 1)[0]
     check("静态波形排在指标列表前面",
           rendered.find("waveform_b64") < rendered.find('class="metrics"'))
