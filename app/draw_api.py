@@ -146,7 +146,12 @@ def verify_drawn(netlist: str, title: str, workspace, *, requirements=None, expe
 
 def _sim_hint(err: str) -> str:
     """把常见 ngspice 报错翻译成画板动作提示（不改网表，指路即可）。"""
-    e = (err or "").lower()
+    raw = err or ""
+    e = raw.lower()
+    # 仿真器根本没启动。这时改连线没有用，提示安装或指向可执行文件。
+    if ("找不到 ngspice" in raw or "ngspice executable" in e
+            or "could not find the ngspice" in e):
+        return i18n.t("api.hint.ngspice")
     if "singular matrix" in e or "no dc path" in e or "floating" in e:
         return i18n.t("api.hint.singular")
     if "timestep" in e:

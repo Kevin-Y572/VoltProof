@@ -6,7 +6,7 @@
   let catalog = {};
   try {
     const xhr = new XMLHttpRequest();
-    xhr.open("GET", "messages.json?v=0.4.0-i18n", false);
+    xhr.open("GET", "messages.json?v=0.4.1-ux", false);
     xhr.send(null);
     if (xhr.status === 200 || xhr.status === 0) catalog = JSON.parse(xhr.responseText);
   } catch (e) {

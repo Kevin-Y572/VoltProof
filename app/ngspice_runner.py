@@ -611,6 +611,6 @@ def run_netlist(netlist_text: str, workdir: str | Path | None = None) -> SimResu
             elapsed=time.monotonic() - t0,
         )
     except FileNotFoundError:
-        return SimResult(False, "", f"找不到 ngspice 可执行文件（{_NGSPICE}）", "", None, 0.0)
+        return SimResult(False, "", i18n.t("api.ngspice_missing", name=_NGSPICE), "", None, 0.0)
     except subprocess.TimeoutExpired:
         return SimResult(False, "", f"仿真超过 {_TIMEOUT}s 超时", "", None, time.monotonic() - t0)
