@@ -329,6 +329,18 @@ def iter_pipeline_events(request: str, previous_netlist: str | None = None,
             ev.metrics = measure.extract_metrics(tr)
             measure.save_trace_preview(tr, doc_dir / "wave.json")
             ev.validation["measurement"] = "passed"
+            bundle = specs.as_bundle(tr)
+            if requirements:
+                bundle, jobs, extra_errors = specs.supplement_traces(
+                    simulation_netlist, requirements, round_dir, tr)
+                ev.provenance["acceptance_jobs"] = jobs
+                for job in jobs:
+                    extra = bundle.setups.get(job.get("setup"))
+                    if extra is not None:
+                        for key, value in measure.extract_metrics(extra).items():
+                            ev.metrics.setdefault(f"{job.get('setup')}:{key}", value)
+                if extra_errors:
+                    ev.warnings.extend(extra_errors)
         except Exception as e:
             ev.validation["measurement"] = "failed"
             ev.verdict = "incomplete"
@@ -343,7 +355,7 @@ def iter_pipeline_events(request: str, previous_netlist: str | None = None,
         # ---- 验收环：实测指标 vs 需求（"仿真跑通"≠"实验达标"，
         # 差距必须回喂 LLM 调参重跑）----
         if validators or requirements:
-            vchecks: list[dict] = specs.evaluate(tr, requirements, netlist)
+            vchecks: list[dict] = specs.evaluate(bundle if requirements else tr, requirements, netlist)
             for v in validators:
                 vchecks.extend(v(ev, tr))
             ev.checks = vchecks

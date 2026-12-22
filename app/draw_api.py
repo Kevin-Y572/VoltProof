@@ -94,6 +94,17 @@ def verify_drawn(netlist: str, title: str, workspace, *, requirements=None, expe
         result["metrics"] = measure.extract_metrics(tr)
         measure.save_trace_preview(tr, doc_dir / "wave.json")
         result["validation"]["measurement"] = "passed"
+        bundle = specs.as_bundle(tr)
+        if requirements:
+            bundle, jobs, extra_errors = specs.supplement_traces(netlist, requirements, sim_dir, tr)
+            result["provenance"]["acceptance_jobs"] = jobs
+            for job in jobs:
+                extra = bundle.setups.get(job.get("setup"))
+                if extra is not None:
+                    for key, value in measure.extract_metrics(extra).items():
+                        result["metrics"].setdefault(f"{job.get('setup')}:{key}", value)
+            if extra_errors:
+                result["warnings"].extend(extra_errors)
     except Exception as e:
         result["verdict"] = "incomplete"
         result["validation"]["measurement"] = "failed"
@@ -103,7 +114,7 @@ def verify_drawn(netlist: str, title: str, workspace, *, requirements=None, expe
                                                       title=title[:40]))
     except Exception as e:
         result["warnings"].append(i18n.t("api.wave_png", msg=e))
-    result["checks"] = specs.evaluate(tr, requirements, netlist)
+    result["checks"] = specs.evaluate(bundle if requirements else tr, requirements, netlist)
     failed_checks = [c for c in result["checks"] if not c.get("ok")]
     if failed_checks:
         # 仿真已经完成。未达标也要留下可比较的版本，并作为当前电路，不能停在「尚未验证」。

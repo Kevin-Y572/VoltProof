@@ -146,7 +146,10 @@ def run_scan(netlist: str, component: str, values: list[str], metric: str,
             points.append({"value": v, "ok": False, "error": err})
             continue
         from . import specs
-        checks = specs.evaluate(tr, requirements or [], nl)
+        bundle = tr
+        if requirements:
+            bundle, _jobs, _errs = specs.supplement_traces(nl, requirements, workdir / f"point-{index + 1}", tr)
+        checks = specs.evaluate(bundle, requirements or [], nl)
         points.append({"value": v, "ok": True, "metric": round(val, 6),
                        "checks": checks, "passed": all(c.get("ok") for c in checks) if checks else None,
                        "metrics": measure.extract_metrics(tr)})

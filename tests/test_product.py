@@ -170,10 +170,119 @@ class ProductTest(unittest.TestCase):
 
     def test_unsupported_quantified_goal_remains_unverified(self):
         with patch.object(llm, "chat", side_effect=self.llm_for()):
-            ev = pipeline.run_pipeline("RC低通，功耗小于1W", workspace=self.ws)
+            ev = pipeline.run_pipeline("RC低通，相位裕度小于45", workspace=self.ws)
         self.assertFalse(ev.ok)
         self.assertEqual(ev.verdict, "incomplete")
         self.assertIsNone(ev.checks[0]["ok"])
+
+    def test_power_acceptance_uses_ngspice_measurement(self):
+        goal = specs.normalize([{"metric": "power", "op": "near", "target": 0.05, "tol": 0.05}])
+        passed = draw_api.verify_drawn(DIV, "功耗达标", self.ws, requirements=goal)
+        self.assertTrue(passed["ok"], passed.get("errors") or passed.get("error"))
+        self.assertEqual(passed["verdict"], "passed")
+        self.assertAlmostEqual(passed["checks"][0]["measured"], 0.05, places=6)
+        self.assertEqual(passed["checks"][0]["unit"], "W")
+        self.assertEqual(passed["checks"][0]["analysis"], "op")
+        saved = project.read_version(self.ws, passed["version_id"])
+        self.assertEqual(saved["verdict"], "passed")
+        evidence = json.loads((self.ws.docs_dir / passed["task_id"] / "evidence.json").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(evidence["checks"][0]["measured"], 0.05, places=6)
+        self.assertTrue(evidence["provenance"].get("acceptance_jobs"))
+
+        missed = specs.normalize([{"metric": "power", "op": "le", "target": 0.01, "tol": 0.05}])
+        failed = draw_api.verify_drawn(DIV, "功耗未达标", self.ws, requirements=missed)
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["verdict"], "failed")
+        self.assertAlmostEqual(failed["checks"][0]["measured"], 0.05, places=6)
+        self.assertEqual(failed["checks"][0]["unit"], "W")
+
+    def test_impedance_acceptance_uses_ngspice_measurement(self):
+        goal = specs.normalize([{"metric": "impedance", "op": "near", "target": 2000, "tol": 0.05}])
+        passed = draw_api.verify_drawn(DIV, "阻抗达标", self.ws, requirements=goal)
+        self.assertTrue(passed["ok"], passed.get("errors") or passed.get("error"))
+        self.assertEqual(passed["verdict"], "passed")
+        self.assertAlmostEqual(passed["checks"][0]["measured"], 2000, places=4)
+        self.assertEqual(passed["checks"][0]["unit"], "Ω")
+        self.assertEqual(passed["checks"][0]["analysis"], "op")
+
+        missed = specs.normalize([{"metric": "impedance", "op": "near", "target": 100, "tol": 0.05}])
+        failed = draw_api.verify_drawn(DIV, "阻抗未达标", self.ws, requirements=missed)
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["verdict"], "failed")
+        self.assertAlmostEqual(failed["checks"][0]["measured"], 2000, places=4)
+
+    def test_mixed_multi_analysis_requirement_measures_each_goal(self):
+        mixed = """* biased RC
+V1 in 0 DC 5 AC 1
+R1 in out 1.59k
+C1 out 0 100n
+.control
+set filetype=ascii
+ac dec 20 10 100k
+write out.raw v(out) v(in)
+.endc
+.end
+"""
+        goals = specs.normalize([
+            {"metric": "mean", "target": 5, "tol": 0.05, "out": "out"},
+            {"metric": "fc", "target": 1000, "tol": 0.08, "out": "out", "in": "in"},
+        ])
+        result = draw_api.verify_drawn(mixed, "混合目标", self.ws, requirements=goals)
+        self.assertTrue(result["ok"], result.get("errors") or result.get("checks"))
+        by_metric = {c["metric"]: c for c in result["checks"]}
+        self.assertTrue(by_metric["mean"]["ok"])
+        self.assertEqual(by_metric["mean"]["analysis"], "op")
+        self.assertAlmostEqual(by_metric["mean"]["measured"], 5.0, places=4)
+        self.assertTrue(by_metric["fc"]["ok"])
+        self.assertEqual(by_metric["fc"]["analysis"], "ac")
+        self.assertTrue(900 < by_metric["fc"]["measured"] < 1200)
+
+        wrong = specs.normalize([
+            {"metric": "mean", "target": 5, "tol": 0.05, "out": "out"},
+            {"metric": "fc", "target": 10000, "tol": 0.05, "out": "out", "in": "in"},
+        ])
+        failed = draw_api.verify_drawn(mixed, "混合未达标", self.ws, requirements=wrong)
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["verdict"], "failed")
+        self.assertTrue(any(c["metric"] == "fc" and c["ok"] is False for c in failed["checks"]))
+
+    def test_missing_power_or_impedance_data_does_not_pass(self):
+        import numpy as np
+        traces = measure.Traces(None, {"v(out)": np.array([5.0]), "v(in)": np.array([10.0])}, analysis="op")
+        power = specs.evaluate(traces, specs.normalize([{"metric": "power", "target": 0.05}]), DIV)
+        impedance = specs.evaluate(traces, specs.normalize([{"metric": "impedance", "target": 2000}]), DIV)
+        self.assertIsNone(power[0]["ok"])
+        self.assertEqual(power[0]["status"], "unverified")
+        self.assertIsNone(power[0]["measured"])
+        self.assertIsNone(impedance[0]["ok"])
+        self.assertEqual(impedance[0]["status"], "unverified")
+
+        mixed = specs.evaluate(traces, specs.normalize([
+            {"metric": "mean", "target": 5, "out": "out"},
+            {"metric": "fc", "target": 1000, "out": "out", "in": "in"},
+        ]), DIV)
+        self.assertTrue(mixed[0]["ok"])
+        self.assertIsNone(mixed[1]["ok"])
+        self.assertNotEqual(mixed[1]["status"], "passed")
+
+        two = """* two sources
+V1 a 0 DC 10
+V2 b 0 DC 5
+R1 a out 1k
+R2 out b 1k
+R3 out 0 1k
+.control
+set filetype=ascii
+op
+write out.raw v(out) v(a) v(b) i(V1) i(V2)
+.endc
+.end
+"""
+        ambiguous = draw_api.verify_drawn(two, "歧义功耗", self.ws,
+                                          requirements=specs.normalize([{"metric": "power", "target": 0.05}]))
+        self.assertFalse(ambiguous["ok"])
+        self.assertEqual(ambiguous["verdict"], "incomplete")
+        self.assertIsNone(ambiguous["checks"][0]["ok"])
 
     def test_ambiguous_output_does_not_pick_first_signal(self):
         import numpy as np
@@ -378,6 +487,20 @@ if (component.metric !== "component_value" || component.component !== "R1"
     || component.target !== 1000 || component.unit !== "Ω" || component.name !== "R1 参数") {
   throw new Error("component round-trip " + JSON.stringify(component));
 }
+const power = fn({
+  metric: "power", op: "le", target: 0.05, tol: 0.05,
+  out: "out", in: "in", filter_type: "lowpass", component: "V1",
+});
+if (power.metric !== "power" || power.component !== "V1" || power.unit !== "W") {
+  throw new Error("power round-trip " + JSON.stringify(power));
+}
+const impedance = fn({
+  metric: "impedance", op: "near", target: 2000, tol: 0.05,
+  out: "out", in: "in", filter_type: "lowpass", freq: 1000,
+});
+if (impedance.metric !== "impedance" || impedance.freq !== 1000 || impedance.unit !== "Ω") {
+  throw new Error("impedance round-trip " + JSON.stringify(impedance));
+}
 const preserved = fn({ preserve: { metric: "带宽", target: 0, name: "带宽", unit: "" } });
 if (preserved.metric !== "带宽") throw new Error("unknown metric became " + preserved.metric);
 let rejected = false;
@@ -463,6 +586,7 @@ if (context.VPProof.resultClass({ errors: [], stamp: "edited", verifiedStamp: "s
         root = Path(__file__).resolve().parent.parent
         css = (root / "app" / "static" / "board.css").read_text(encoding="utf-8")
         self.assertIn(".proof-dialog", css)
+        self.assertIn(".requirement-row [hidden]", css)
         self.assertIn("margin:auto", css.replace(" ", ""))
         self.assertNotIn("min-width:1000px", css)
         self.assertIn("#simBtn", css)

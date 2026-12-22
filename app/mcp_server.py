@@ -31,12 +31,13 @@ import sys
 
 from .pipeline import run_pipeline
 
-_SPEC_SCHEMA = {"type": "array", "description": "固定验收条件；基本单位 Hz、V、倍、%",
+_SPEC_SCHEMA = {"type": "array", "description": "固定验收条件；基本单位 Hz、V、倍、%、W、Ω",
     "items": {"type":"object", "properties": {
-        "metric":{"type":"string","enum":["fc","gain","ripple","mean","vpp","freq","rms","thd"]},
+        "metric":{"type":"string","enum":["fc","gain","ripple","mean","vpp","freq","rms","thd","power","impedance","zin","zout","component_value"]},
         "target":{"type":"number"}, "op":{"type":"string","enum":["near","lt","le","gt","ge"]},
         "tol":{"type":"number","minimum":0,"maximum":1},
         "out":{"type":"string"},"in":{"type":"string"},
+        "component":{"type":"string"}, "freq":{"type":"number"},
         "filter_type":{"type":"string","enum":["lowpass","highpass"]}},
         "required":["metric","target"]}}
 
