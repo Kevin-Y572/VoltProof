@@ -171,7 +171,8 @@ def _simulate_real(ws, netlist: str, requirements: list) -> dict:
         return {"ok": False, "blockers": [{
             "code": "measure", "reason": i18n.t("pcb.opamp.measure", msg=str(exc)[:200])}]}
     if requirements:
-        rows = specs.evaluate(traces, requirements, netlist)
+        bundle, _jobs, _errs = specs.supplement_traces(netlist, requirements, sim_dir, traces)
+        rows = specs.evaluate(bundle, requirements, netlist)
         failed = [c for c in rows if not c.get("ok")]
         if failed:
             return {"ok": False, "blockers": [{

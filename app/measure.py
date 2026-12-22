@@ -399,10 +399,14 @@ def _ac_input(netlist: str, node: str):
 
 
 def compute_metric(traces, metric, out_node="out", in_node="in", *, netlist="",
-                   exact=False, skip=0.2, filter_type="lowpass", signed=False):
+                   exact=False, skip=0.2, filter_type="lowpass", signed=False,
+                   component="", freq=None):
     """返回有限实测值或明确的不可测原因。所有调用共用窗口和截止点插值。"""
     if traces is None:
         return None, "没有可用的波形证据"
+    if metric in ("power", "impedance", "zin", "zout"):
+        return compute_port_metric(traces, metric, out_node, in_node, netlist=netlist,
+                                   exact=exact, skip=skip, component=component, freq=freq)
     if metric not in ("mean", "rms", "vpp", "ripple", "freq", "gain", "fc", "thd"):
         return None, f"尚未支持 {metric} 的确定性验收，请补充专用测量设置"
     out = resolve_signal(traces, out_node, exact)
@@ -476,4 +480,272 @@ def compute_metric(traces, metric, out_node="out", in_node="in", *, netlist="",
     value = float(np.ptp(yy) / np.ptp(yin))
     if signed and np.cov(yin, yy)[0, 1] < 0:
         value = -value
+    return value, ""
+
+
+def resolve_named(traces, name: str):
+    """按 raw 变量名精确匹配（忽略大小写），用于 i(v1)、@r1[i] 等非节点电压。"""
+    if traces is None or not name:
+        return None
+    wanted = name.lower().strip()
+    matches = [(key, y) for key, y in traces.signals.items() if key.lower().strip() == wanted]
+    if len(matches) == 1:
+        return matches[0]
+    if traces.complex_signals:
+        matches = [(key, y) for key, y in traces.complex_signals.items() if key.lower().strip() == wanted]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _iter_top_elements(netlist: str):
+    in_control = False
+    depth = 0
+    for raw in netlist.splitlines():
+        s = raw.strip()
+        if not s or s.startswith(("*", "#")):
+            continue
+        low = s.lower()
+        if low == ".control":
+            in_control = True
+            continue
+        if low == ".endc":
+            in_control = False
+            continue
+        if in_control:
+            continue
+        if low.startswith(".subckt"):
+            depth += 1
+            continue
+        if low.startswith(".ends"):
+            depth = max(0, depth - 1)
+            continue
+        if depth or s.startswith((".", "+")):
+            continue
+        yield s.split()
+
+
+def independent_sources(netlist: str) -> list[dict]:
+    found = []
+    for tokens in _iter_top_elements(netlist):
+        if len(tokens) < 4:
+            continue
+        kind = tokens[0][0].upper()
+        if kind not in "VI":
+            continue
+        found.append({"name": tokens[0], "n1": tokens[1], "n2": tokens[2], "kind": kind,
+                      "line": " ".join(tokens)})
+    return found
+
+
+def resistor_elements(netlist: str) -> list[dict]:
+    found = []
+    for tokens in _iter_top_elements(netlist):
+        if len(tokens) < 4 or tokens[0][0].upper() != "R":
+            continue
+        found.append({"name": tokens[0], "n1": tokens[1], "n2": tokens[2], "value": tokens[3]})
+    return found
+
+
+def _node_voltage(traces, node: str, exact=False):
+    if str(node) in ("0",) or str(node).lower() == "gnd":
+        n = 1 if traces.time is None else len(traces.time)
+        zeros = np.zeros(n, dtype=complex if traces.analysis == "ac" else float)
+        return ("0", zeros)
+    return resolve_signal(traces, node, exact)
+
+
+def _as_complex(traces, name, real_arr):
+    if traces.analysis == "ac":
+        if name in traces.complex_signals:
+            return np.asarray(traces.complex_signals[name], dtype=complex)
+        return np.asarray(real_arr, dtype=complex)
+    return np.asarray(real_arr, dtype=float)
+
+
+def _series_pair(traces, plus, minus, exact=False):
+    vp = _node_voltage(traces, plus, exact)
+    vm = _node_voltage(traces, minus, exact)
+    if vp is None or vm is None:
+        return None
+    left = _as_complex(traces, vp[0], vp[1])
+    right = _as_complex(traces, vm[0], vm[1])
+    if left.shape != right.shape:
+        return None
+    return left - right
+
+
+def _source_current(traces, source: dict):
+    name = source["name"]
+    for candidate in (f"i({name})", f"i({name.lower()})", f"@{name.lower()}[i]", f"@{name}[i]"):
+        found = resolve_named(traces, candidate)
+        if found is not None:
+            return found
+    return None
+
+
+def _pick_power_device(netlist: str, component: str, in_node: str):
+    sources = independent_sources(netlist)
+    resistors = resistor_elements(netlist)
+    if component:
+        wanted = component.lower()
+        for item in sources + resistors:
+            if item["name"].lower() == wanted:
+                return item, ""
+        return None, f"功耗元件 {component} 不存在或不唯一"
+    driven = [s for s in sources if in_node.lower() in (s["n1"].lower(), s["n2"].lower())]
+    if len(driven) == 1:
+        return driven[0], ""
+    if len(sources) == 1:
+        return sources[0], ""
+    if not sources and len(resistors) == 1:
+        return resistors[0], ""
+    return None, "功耗测量需要唯一的独立源或明确的元件位号"
+
+
+def _interp_at_freq(traces, values, freq: float):
+    if traces.time is None or freq <= 0 or len(traces.time) != len(values):
+        return None
+    f = np.asarray(traces.time, dtype=float)
+    if freq < float(f[0]) or freq > float(f[-1]):
+        return None
+    y = np.asarray(values)
+    if np.iscomplexobj(y):
+        real = np.interp(np.log(freq), np.log(f), y.real)
+        imag = np.interp(np.log(freq), np.log(f), y.imag)
+        return complex(real, imag)
+    return float(np.interp(np.log(freq), np.log(f), y))
+
+
+def compute_port_metric(traces, metric, out_node="out", in_node="in", *, netlist="",
+                        exact=False, skip=0.2, component="", freq=None):
+    """功耗与阻抗：必须同时看到端口电压和电流，缺一不可测。"""
+    if traces is None:
+        return None, "没有可用的波形证据"
+    if not netlist:
+        return None, "功耗/阻抗测量需要网表以识别端口源"
+    if metric == "zout":
+        return _compute_zout(traces, out_node, exact=exact, freq=freq)
+    if metric in ("impedance", "zin"):
+        return _compute_zin(traces, in_node, netlist, exact=exact, freq=freq)
+    return _compute_power(traces, netlist, in_node, component, exact=exact, skip=skip, freq=freq)
+
+
+def _compute_power(traces, netlist, in_node, component, *, exact=False, skip=0.2, freq=None):
+    device, error = _pick_power_device(netlist, component, in_node)
+    if device is None:
+        return None, error
+    voltage = _series_pair(traces, device["n1"], device["n2"], exact)
+    if voltage is None:
+        return None, f"缺少 {device['name']} 两端电压，无法计算功耗"
+    if device["name"][0].upper() == "R":
+        current = resolve_named(traces, f"@{device['name'].lower()}[i]") or resolve_named(traces, f"@{device['name']}[i]")
+        if current is None:
+            return None, f"缺少电阻 {device['name']} 的电流，无法计算功耗"
+        i_arr = _as_complex(traces, current[0], current[1])
+        # 电阻电流方向与 n1→n2 电压一致时，耗散功率为 V*I。
+        inst = voltage * i_arr
+        delivered = False
+    else:
+        current = _source_current(traces, device)
+        if current is None:
+            return None, f"缺少独立源 {device['name']} 的电流，无法计算功耗"
+        i_arr = _as_complex(traces, current[0], current[1])
+        # SPICE 电压源电流从正端流入源内，源向外供电时 i(V) 为负。
+        inst = -voltage * i_arr
+        delivered = True
+    if voltage.shape != i_arr.shape:
+        return None, "电压与电流长度不一致"
+    if traces.analysis == "ac":
+        if freq is None:
+            return None, "交流功耗随频率变化，需要指定测量频率"
+        v_f = _interp_at_freq(traces, voltage, float(freq))
+        i_f = _interp_at_freq(traces, i_arr, float(freq))
+        if v_f is None or i_f is None:
+            return None, "扫频范围未覆盖功耗测量频率"
+        # AC 幅值按峰值，平均功率取 1/2 Re(V I*)。
+        avg = 0.5 * ((-v_f * np.conj(i_f)) if delivered else (v_f * np.conj(i_f))).real
+        value = float(avg)
+    elif traces.analysis == "tran":
+        t, yy = steady_window(traces, np.real(inst), skip)
+        if t is None or not len(yy) or not np.all(np.isfinite(yy)):
+            return None, "瞬态功耗窗口无效"
+        value = float(time_mean(t, yy))
+    else:
+        sample = np.real(inst).reshape(-1)
+        if sample.size != 1 or not np.isfinite(sample[0]):
+            return None, "工作点功耗数据无效"
+        value = float(sample[0])
+    if not np.isfinite(value):
+        return None, "功耗测量结果无效"
+    return value, ""
+
+
+def _drive_source(netlist: str, node: str):
+    sources = [s for s in independent_sources(netlist)
+               if node.lower() in (s["n1"].lower(), s["n2"].lower())]
+    if len(sources) != 1:
+        return None, f"节点 {node} 上没有唯一的独立驱动源，无法测量阻抗"
+    return sources[0], ""
+
+
+def _compute_zin(traces, in_node, netlist, *, exact=False, freq=None):
+    source, error = _drive_source(netlist, in_node)
+    if source is None:
+        return None, error
+    voltage = _series_pair(traces, source["n1"], source["n2"], exact)
+    current = _source_current(traces, source)
+    if voltage is None or current is None:
+        return None, f"缺少输入端口电压或源电流，无法测量阻抗"
+    i_arr = _as_complex(traces, current[0], current[1])
+    # 流入电路的电流与源电流符号相反。
+    i_in = -i_arr
+    if traces.analysis == "ac":
+        if freq is None:
+            return None, "交流阻抗随频率变化，需要指定测量频率；未指定时改用直流工作点"
+        v_f = _interp_at_freq(traces, voltage, float(freq))
+        i_f = _interp_at_freq(traces, i_in, float(freq))
+        if v_f is None or i_f is None:
+            return None, "扫频范围未覆盖阻抗测量频率"
+        if abs(i_f) < 1e-18:
+            return None, "输入电流过小，阻抗无法稳定测量"
+        value = float(abs(v_f / i_f))
+    elif traces.analysis == "op":
+        v = float(np.real(np.asarray(voltage).reshape(-1)[0]))
+        i = float(np.real(np.asarray(i_in).reshape(-1)[0]))
+        if abs(i) < 1e-18:
+            return None, "输入电流过小，阻抗无法稳定测量"
+        value = float(abs(v / i))
+    else:
+        return None, "阻抗需要工作点或指定频率的交流测量，不能从瞬态波形直接判定"
+    if not np.isfinite(value):
+        return None, "阻抗测量结果无效"
+    return value, ""
+
+
+def _compute_zout(traces, out_node, *, exact=False, freq=None):
+    if traces.analysis != "ac":
+        return None, "输出阻抗需要专用交流测量"
+    voltage = resolve_signal(traces, out_node, exact)
+    current = resolve_named(traces, "i(vpzout)")
+    if voltage is None or current is None:
+        return None, "缺少输出阻抗测试电压或电流"
+    v_arr = _as_complex(traces, voltage[0], voltage[1])
+    i_arr = -_as_complex(traces, current[0], current[1])
+    if freq is None:
+        # 未指定频率时，仅当全频段阻抗平坦才给出单一数值。
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mag = np.abs(v_arr / i_arr)
+        if not np.all(np.isfinite(mag)) or mag.size == 0:
+            return None, "输出阻抗扫频数据无效"
+        if float(np.max(mag) - np.min(mag)) > max(float(np.median(mag)) * 0.05, 1e-9):
+            return None, "输出阻抗随频率变化，需要指定测量频率"
+        return float(np.median(mag)), ""
+    v_f = _interp_at_freq(traces, v_arr, float(freq))
+    i_f = _interp_at_freq(traces, i_arr, float(freq))
+    if v_f is None or i_f is None or abs(i_f) < 1e-18:
+        return None, "输出阻抗在指定频率无法测量"
+    value = float(abs(v_f / i_f))
+    if not np.isfinite(value):
+        return None, "输出阻抗测量结果无效"
     return value, ""

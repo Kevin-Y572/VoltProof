@@ -96,11 +96,13 @@ summary { cursor:pointer; color:var(--dim); font-size:12.5px; }
 .proof-table { border-collapse:collapse; width:100%; margin:10px 0; font-size:12px; }
 .proof-table th,.proof-table td { border-bottom:1px solid var(--line); padding:6px; text-align:left; }
 .proof-warning { color:var(--warn); margin:7px 0; font-size:12px; }
-.proof-dialog { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; width:min(900px,92vw); max-height:85vh; overflow:auto; margin:auto; }
+.proof-dialog { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; width:min(980px,94vw); max-height:85vh; overflow:auto; margin:auto; }
 .proof-dialog::backdrop { background:rgba(0,0,0,.65); }
 .requirement-row { display:flex; gap:8px; align-items:end; flex-wrap:wrap; margin:12px 0; padding:10px; background:var(--card); }
 .requirement-row label { display:flex; flex-direction:column; gap:4px; font-size:12px; }
 .requirement-row input { width:90px; }
+.requirement-row [data-component-wrap] { display:flex; gap:8px; align-items:end; }
+.requirement-row [hidden] { display:none !important; }
 .proof-state { color:var(--dim); font-size:11px; }
 .proof-wave { margin:10px 0; border:1px solid var(--line); padding:8px; border-radius:8px; display:flex; flex-direction:column; gap:6px; }
 .proof-wave [data-plot] { height:220px; flex:0 0 220px; overflow:hidden; background:#10131b; border-radius:6px; }

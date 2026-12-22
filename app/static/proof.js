@@ -12,7 +12,7 @@ window.VPProof = (() => {
     return String(zh).replace(/\{(\w+)\}/g, (_, name) => v && v[name] != null ? String(v[name]) : "");
   };
   const tr = s => (typeof VPI18n !== "undefined" ? VPI18n.tr(s) : String(s ?? ""));
-  const METRIC_KEYS = {fc:"metric.fc.short", freq:"metric.freq", gain:"metric.gain", ripple:"metric.ripple", mean:"metric.mean.full", vpp:"metric.vpp", rms:"metric.rms", thd:"metric.thd", component_value:"metric.component_value"};
+  const METRIC_KEYS = {fc:"metric.fc.short", freq:"metric.freq", gain:"metric.gain", ripple:"metric.ripple", mean:"metric.mean.full", vpp:"metric.vpp", rms:"metric.rms", thd:"metric.thd", power:"metric.power", impedance:"metric.impedance", zout:"metric.zout", component_value:"metric.component_value"};
   const metrics = METRIC_KEYS;
   function resultClass(input) {
     const errors = (input && input.errors) || [];
@@ -65,6 +65,20 @@ window.VPProof = (() => {
       item.component = component;
       item.unit = input.unit || "";
       item.name = input.name || t("req.name", {ref: component});
+    }
+    if (metric === "power") {
+      const component = String(input.component || "").trim();
+      if (component) {
+        if (!/^[RVI]\d+$/i.test(component)) throw new Error(t("req.needRef"));
+        item.component = component;
+      }
+      item.unit = "W";
+    }
+    if (metric === "impedance" || metric === "zout" || metric === "zin") {
+      item.unit = "Ω";
+    }
+    if (input.freq !== undefined && input.freq !== null && String(input.freq).trim() !== "") {
+      item.freq = Number(input.freq);
     }
     return item;
   }
@@ -218,9 +232,17 @@ window.VPProof = (() => {
         row.innerHTML = `<span class="hints">${esc(t("req.keep", {name: s.name || s.metric, target: s.target, unit: s.unit || ""}))}</span><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
       } else {
         row.dataset.name = s.name || "";
-        row.innerHTML = `<select data-metric>${Object.keys(metrics).map(k=>`<option value="${k}" ${s.metric===k?"selected":""}>${esc(metricLabel(k))}</option>`).join("")}</select><select data-op>${ops.map(([k,key])=>`<option value="${k}" ${s.op===k?"selected":""}>${esc(t(key))}</option>`).join("")}</select><span data-component-wrap><label><span data-i18n="req.ref">${esc(t("req.ref"))}</span> <input data-component value="${esc(s.component || "")}"></label><label><span data-i18n="req.unit">${esc(t("req.unit"))}</span> <input data-unit value="${esc(s.unit || "")}"></label></span><label><span data-i18n="req.target">${esc(t("req.target"))}</span> <input data-target type="number" step="any" value="${esc(s.target)}"></label><label><span data-i18n="req.tol">${esc(t("req.tol"))}</span> <input data-tol type="number" min="0" max="100" value="${(s.tol ?? .05)*100}"></label><label><span data-i18n="req.out">${esc(t("req.out"))}</span> <input data-out value="${esc(s.out || "out")}"></label><label><span data-i18n="req.in">${esc(t("req.in"))}</span> <input data-in value="${esc(s.in || "in")}"></label><select data-filter><option value="lowpass">${esc(t("req.lowpass"))}</option><option value="highpass" ${s.filter_type==="highpass"?"selected":""}>${esc(t("req.highpass"))}</option></select><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
+        row.innerHTML = `<select data-metric>${Object.keys(metrics).map(k=>`<option value="${k}" ${s.metric===k?"selected":""}>${esc(metricLabel(k))}</option>`).join("")}</select><select data-op>${ops.map(([k,key])=>`<option value="${k}" ${s.op===k?"selected":""}>${esc(t(key))}</option>`).join("")}</select><span data-component-wrap><label><span data-i18n="req.ref">${esc(t("req.ref"))}</span> <input data-component value="${esc(s.component || "")}"></label><label><span data-i18n="req.unit">${esc(t("req.unit"))}</span> <input data-unit value="${esc(s.unit || "")}"></label></span><label data-freq-wrap><span data-i18n="req.freq">${esc(t("req.freq"))}</span> <input data-freq type="number" step="any" value="${esc(s.freq || "")}"></label><label><span data-i18n="req.target">${esc(t("req.target"))}</span> <input data-target type="number" step="any" value="${esc(s.target)}"></label><label><span data-i18n="req.tol">${esc(t("req.tol"))}</span> <input data-tol type="number" min="0" max="100" value="${(s.tol ?? .05)*100}"></label><label><span data-i18n="req.out">${esc(t("req.out"))}</span> <input data-out value="${esc(s.out || "out")}"></label><label><span data-i18n="req.in">${esc(t("req.in"))}</span> <input data-in value="${esc(s.in || "in")}"></label><select data-filter><option value="lowpass">${esc(t("req.lowpass"))}</option><option value="highpass" ${s.filter_type==="highpass"?"selected":""}>${esc(t("req.highpass"))}</option></select><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
         const metricSel = row.querySelector("[data-metric]");
-        const sync = () => { row.querySelector("[data-component-wrap]").hidden = metricSel.value !== "component_value"; };
+        const unitInput = row.querySelector("[data-unit]");
+        const sync = () => {
+          const metric = metricSel.value;
+          row.querySelector("[data-component-wrap]").hidden = metric !== "component_value" && metric !== "power";
+          row.querySelector("[data-freq-wrap]").hidden = metric !== "impedance" && metric !== "zout" && metric !== "power";
+          row.querySelector("[data-filter]").hidden = metric === "power" || metric === "impedance" || metric === "zout" || metric === "component_value";
+          if (metric === "power" && unitInput) unitInput.value = "W";
+          if ((metric === "impedance" || metric === "zout") && unitInput) unitInput.value = "Ω";
+        };
         metricSel.addEventListener("change", sync);
         sync();
       }
@@ -241,6 +263,7 @@ window.VPProof = (() => {
             out:row.querySelector("[data-out]").value, in:row.querySelector("[data-in]").value,
             filter_type:row.querySelector("[data-filter]").value,
             component:row.querySelector("[data-component]").value, unit:row.querySelector("[data-unit]").value,
+            freq:row.querySelector("[data-freq]").value,
             name:row.dataset.name,
           }));
         const r = await fetch("/api/project/requirements", {method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({requirements, expected_revision:p.revision})});
