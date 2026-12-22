@@ -602,6 +602,96 @@ def export_dsn(k: KiCad, pcb: Path, dsn: Path, workdir: Path,
     return ok, out
 
 
+def apply_local_traces(k: KiCad, pcb: Path, proposal: dict, workdir: Path) -> tuple[bool, str]:
+    """把已校验的局部走线写入板文件并锁定。字段必须先过 local_traces 校验。"""
+    traces = []
+    for item in proposal.get("traces") or []:
+        net = str(item.get("net") or "")
+        layer = str(item.get("layer") or "")
+        if not _SAFE_NAME.match(net) or layer not in {"F.Cu", "B.Cu"}:
+            return False, f"局部走线字段非法：{net!r} {layer!r}"
+        points = [[float(p[0]), float(p[1])] for p in item.get("points") or []]
+        if len(points) < 2:
+            return False, "局部走线点数不足"
+        traces.append({
+            "net": net, "layer": layer,
+            "width_mm": float(item.get("width_mm") or 0.2),
+            "points": points,
+        })
+    vias = []
+    for item in proposal.get("vias") or []:
+        net = str(item.get("net") or "")
+        if not _SAFE_NAME.match(net):
+            return False, f"局部过孔网络非法：{net!r}"
+        vias.append({
+            "net": net,
+            "x": float(item["x"]), "y": float(item["y"]),
+            "drill_mm": float(item.get("drill_mm") or 0.3),
+            "diameter_mm": float(item.get("diameter_mm") or 0.6),
+        })
+    if not traces and not vias:
+        return False, "没有可写入的局部走线"
+    script = (
+        "import pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        "MM = 1000000\n"
+        f"TRACES = {traces!r}\n"
+        f"VIAS = {vias!r}\n"
+        "added = 0\n"
+        "for tr in TRACES:\n"
+        "    net = b.FindNet(tr['net'])\n"
+        "    if net is None:\n"
+        "        print('NET_MISSING:', tr['net']); raise SystemExit(3)\n"
+        "    layer = b.GetLayerID(tr['layer'])\n"
+        "    pts = tr['points']\n"
+        "    for a, c in zip(pts, pts[1:]):\n"
+        "        t = pcbnew.PCB_TRACK(b)\n"
+        "        t.SetStart(pcbnew.VECTOR2I(int(round(a[0]*MM)), int(round(a[1]*MM))))\n"
+        "        t.SetEnd(pcbnew.VECTOR2I(int(round(c[0]*MM)), int(round(c[1]*MM))))\n"
+        "        t.SetWidth(int(round(float(tr['width_mm'])*MM)))\n"
+        "        t.SetLayer(layer)\n"
+        "        t.SetNet(net)\n"
+        "        t.SetLocked(True)\n"
+        "        b.Add(t)\n"
+        "        added += 1\n"
+        "for v in VIAS:\n"
+        "    net = b.FindNet(v['net'])\n"
+        "    if net is None:\n"
+        "        print('NET_MISSING:', v['net']); raise SystemExit(3)\n"
+        "    via = pcbnew.PCB_VIA(b)\n"
+        "    via.SetPosition(pcbnew.VECTOR2I(int(round(v['x']*MM)), int(round(v['y']*MM))))\n"
+        "    via.SetDrill(int(round(float(v['drill_mm'])*MM)))\n"
+        "    via.SetWidth(int(round(float(v['diameter_mm'])*MM)))\n"
+        "    via.SetNet(net)\n"
+        "    via.SetLocked(True)\n"
+        "    b.Add(via)\n"
+        "    added += 1\n"
+        "print('LOCAL_TRACES:', added)\n"
+        f"print('SAVED:', pcbnew.SaveBoard({str(pcb)!r}, b))\n"
+    )
+    ok, out = _run_kicad_python(k, script, workdir)
+    if ok and ("SAVED: True" not in out or "LOCAL_TRACES:" not in out):
+        ok = False
+    return ok, out
+
+
+def clear_tracks(k: KiCad, pcb: Path, workdir: Path) -> tuple[bool, str]:
+    """去掉板上全部走线和过孔，保留封装。DSN 导出后给 SES 回导腾空铜皮。"""
+    script = (
+        "import pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        "n = 0\n"
+        "for t in list(b.GetTracks()):\n"
+        "    b.Remove(t); n += 1\n"
+        "print('CLEARED:', n)\n"
+        f"print('SAVED:', pcbnew.SaveBoard({str(pcb)!r}, b))\n"
+    )
+    ok, out = _run_kicad_python(k, script, workdir)
+    if ok and ("SAVED: True" not in out or "CLEARED:" not in out):
+        ok = False
+    return ok, out
+
+
 def import_ses(k: KiCad, pcb: Path, ses: Path, workdir: Path,
                fill_zones: bool = True) -> tuple[bool, str]:
     """SES 回导进板并保存；fill_zones=True 时顺带回填铺铜（含空区）。"""

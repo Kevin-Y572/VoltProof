@@ -7,7 +7,8 @@ on_stage 回调即可流式转发；取消为【阶段间协作式】——cance
 
 归档结构（§6.1，按本阶段简化）：
   <archive>/input/   netlist.txt、ports.json、rules_request.json、rules.json
-          /agent/    placement.json，以及失败后的 round-N（提案/校验/证据）
+          /agent/    placement.json、local-traces-N（局部走线提案/检查/取舍），
+                     以及失败后的 round-N（提案/校验/证据）
           /routing/  dsn、ses、freerouting.log
           /final/    board.kicad_pcb
           /checks/   connectivity.json、drc.json、mapping_report.json
@@ -24,7 +25,7 @@ import time
 from pathlib import Path
 
 from ..circuit_ir import netlist_to_ir
-from . import agent, connectivity, constraints, kicad_backend, parts, router_backend, schema, versions
+from . import agent, connectivity, constraints, kicad_backend, local_traces, parts, router_backend, schema, versions
 from .constraints import ConstraintError
 from .procutil import no_window_kwargs
 
@@ -228,6 +229,8 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
     dsn = archive / "routing" / "board.dsn"
     ses = archive / "routing" / "board.ses"
     route_result = None
+    agent_enabled = bool((agent_opts or {}).get("enabled")) and base_board is None
+    loop_state = {"attempt": 1, "failed_nets": [], "local": None}
 
     @stage("board", schema.READY)
     def s_board():
@@ -265,8 +268,32 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
     def s_routing():
         nonlocal route_result
         (archive / "routing").mkdir(exist_ok=True)
+        local_note = ""
+        if agent_enabled:
+            preview = None
+            try:
+                preview = kicad_backend.preview_from_pcb(pcb)
+            except Exception:  # noqa: BLE001 —— 预览失败时改用规格估算焊盘
+                preview = None
+            local = local_traces.consider(
+                mapped["spec"], rules, agent_opts, archive,
+                kicad=kicad, pcb=pcb, preview=preview,
+                failed_nets=loop_state["failed_nets"] or None,
+                attempt=loop_state["attempt"])
+            loop_state["local"] = local
+            result["local_traces"] = local_traces.public_record(local)
+            if local.get("applied"):
+                local_note = "局部走线已保留；"
+            elif local.get("fallback") == "model_unavailable":
+                local_note = "模型不可用，局部走线退回 Freerouting；"
+            elif local.get("fallback"):
+                local_note = f"局部走线未采用（{local['fallback']}），退回 Freerouting；"
         ok, out = kicad_backend.export_dsn(kicad, pcb, dsn, archive / "routing", rules=rules)
         assert ok, out
+        if loop_state.get("local") and loop_state["local"].get("applied"):
+            cleared, clear_out = local_traces.strip_after_dsn(
+                kicad, pcb, archive / "final")
+            assert cleared, clear_out
         rr = router_backend.route(jar, dsn, ses, archive / "routing" / "router",
                                   max_passes=max_passes, timeout_s=timeout_s)
         route_result = rr
@@ -275,13 +302,18 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
             if rr.timed_out and rr.ses_written:
                 result["state_hint_partial"] = True
             raise ValueError(f"布线未通过：{detail}")
-        return rr.summary
+        return local_note + rr.summary
 
     @stage("import", schema.ROUTED)
     def s_import():
         ok, out = kicad_backend.import_ses(kicad, pcb, ses, archive / "final",
                                            fill_zones=True)
         assert ok, out
+        local = loop_state.get("local")
+        if local and local.get("applied"):
+            restored, restore_out = local_traces.restore_kept(
+                kicad, pcb, local, archive / "final")
+            assert restored, restore_out
         return next((ln for ln in out.splitlines() if ln.startswith("TRACKS:")), "?")
 
     check_result: dict = {}
@@ -325,12 +357,14 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
         assert any(f.endswith(".gbrjob") for f in files) and any(f.endswith(".drl") for f in files)
         return f"{len(files)} 个制板文件"
 
-    enabled = bool((agent_opts or {}).get("enabled")) and base_board is None
+    enabled = agent_enabled
     repairs_left = agent.cap_repairs((agent_opts or {}).get("max_repairs", 1), enabled)
     round_folder = None
     attempt = 0
     while True:
         attempt += 1
+        loop_state["attempt"] = attempt
+        loop_state["local"] = None
         result.pop("state_hint_partial", None)
         try:
             s_board()
@@ -354,6 +388,8 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
                 break
             evidence = agent.collect_evidence(
                 archive, route_result, drc_result, [str(exc)], rules, mapped["spec"])
+            loop_state["failed_nets"] = local_traces.failed_nets_from_evidence(
+                evidence, mapped["spec"])
             try:
                 requested = agent.request_repair(evidence, mapped["spec"], rules, agent_opts or {})
             except Exception as model_exc:  # noqa: BLE001 —— 模型失败就停在本轮证据上

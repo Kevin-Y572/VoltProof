@@ -20,7 +20,7 @@ from app import main as app_main  # noqa: E402
 from app import project  # noqa: E402
 from app.circuit_ir import netlist_to_ir  # noqa: E402
 from app.pcb import agent, connectivity, constraints, jobs, kicad_backend, legalizer  # noqa: E402
-from app.pcb import opamp_realize, parts, router_backend, schema  # noqa: E402
+from app.pcb import local_traces, opamp_realize, parts, router_backend, schema  # noqa: E402
 from app.workspace import Workspace  # noqa: E402
 
 FAILURES: list[str] = []
@@ -384,6 +384,220 @@ def test_project_rules_keep_floor() -> None:
               "NETCLASS_APPLIED" in script and "NETCLASS_SKIPPED" in script and "VCC" in script)
 
 
+def _placed_rc():
+    mapped = parts.map_netlist(RC, ["in", "out"])
+    assert mapped["ok"]
+    ir = netlist_to_ir(RC)
+    rules = constraints.build(ir, mapped["spec"], None)
+    placed = legalizer.legalize(mapped["spec"], rules)
+    assert placed["ok"]
+    return ir, placed["spec"], rules
+
+
+def _legal_gnd_stub(spec: dict) -> dict:
+    pads = local_traces.estimate_pads(spec)
+    pad = next(p for p in pads if p["net"] == "GND" and p["ref"] == "C1")
+    return {
+        "scope": {"kind": "net", "nets": ["GND"]},
+        "traces": [{
+            "net": "GND", "layer": "F.Cu", "width_mm": 0.2,
+            "points": [[pad["x"], pad["y"]], [pad["x"], pad["y"] + 5.0]],
+        }],
+        "vias": [],
+    }
+
+
+def test_local_trace_checks() -> None:
+    print("局部走线：合法接受，短路/越界拒绝，放宽制造规则拒绝")
+    _ir, spec, rules = _placed_rc()
+    geom = local_traces.board_geometry(spec, None)
+    allowed = local_traces.allowed_nets(spec, rules)
+    check("本轮只点名有限网络", allowed == ["GND"], str(allowed))
+    legal = local_traces.validate_proposal(_legal_gnd_stub(spec), spec, rules, geom, allowed)
+    check("合法局部走线通过几何/制造/连通/意图检查", legal["ok"], str(legal["errors"])[:300])
+
+    pads = local_traces.estimate_pads(spec)
+    gnd = next(p for p in pads if p["ref"] == "C1" and p["net"] == "GND")
+    out = next(p for p in pads if p["ref"] == "C1" and p["net"] == "out")
+    short = {
+        "scope": {"kind": "net", "nets": ["GND"]},
+        "traces": [{"net": "GND", "layer": "F.Cu", "width_mm": 0.2,
+                    "points": [[gnd["x"], gnd["y"]], [out["x"], out["y"]]]}],
+        "vias": [],
+    }
+    denied = local_traces.validate_proposal(short, spec, rules, geom, allowed)
+    check("碰到异网焊盘的局部走线被拒绝",
+          not denied["ok"] and any(e["code"] in {"short", "clearance"} for e in denied["errors"]),
+          str(denied["errors"])[:300])
+
+    off = {
+        "scope": {"kind": "net", "nets": ["GND"]},
+        "traces": [{"net": "GND", "layer": "F.Cu", "width_mm": 0.2,
+                    "points": [[gnd["x"], gnd["y"]], [gnd["x"], -4.0]]}],
+        "vias": [],
+    }
+    outside = local_traces.validate_proposal(off, spec, rules, geom, allowed)
+    check("画出板外的局部走线被拒绝", not outside["ok"], str(outside["errors"])[:240])
+
+    whole = dict(_legal_gnd_stub(spec))
+    whole["kicad_pcb"] = "(kicad_pcb (version 1))"
+    banned = local_traces.validate_proposal(whole, spec, rules, geom, allowed)
+    check("整板 kicad_pcb 字段被拒绝",
+          not banned["ok"] and any(e["code"] == "forbidden" for e in banned["errors"]))
+
+    relax = {
+        "scope": {"kind": "net", "nets": ["GND"]},
+        "clearance_mm": 0.05,
+        "traces": [{"net": "GND", "layer": "F.Cu", "width_mm": 0.05,
+                    "points": _legal_gnd_stub(spec)["traces"][0]["points"]}],
+        "vias": [{"net": "GND", "x": gnd["x"], "y": gnd["y"] + 2.0,
+                  "drill_mm": 0.1, "diameter_mm": 0.2}],
+    }
+    loosened = local_traces.validate_proposal(relax, spec, rules, geom, allowed)
+    check("放宽线宽/净距/过孔的局部走线被拒绝",
+          not loosened["ok"] and any(e["code"] == "relax" for e in loosened["errors"]),
+          str(loosened["errors"])[:300])
+    check("制造底线仍是 0.2/0.2/0.3",
+          rules["track_mm"] == 0.2 and rules["clearance_mm"] == 0.2 and rules["via_drill_mm"] == 0.3)
+
+
+def test_local_trace_job_loop() -> None:
+    print("局部走线任务环：接受、拒绝、模型不可用都退回或继续 Freerouting")
+    _ir, spec, _rules = _placed_rc()
+    holder: dict = {}
+    k, fake_build, fake_fab = _mock_tools(holder)
+    calls = {"route": 0, "apply": 0}
+
+    def route(*_a, **_k):
+        calls["route"] += 1
+        return _route(True, 0, [])
+
+    def fake_apply(*_a, **_k):
+        calls["apply"] += 1
+        return True, "LOCAL_TRACES: 1\nSAVED: True"
+
+    def fake_clear(*_a, **_k):
+        return True, "CLEARED: 1\nSAVED: True"
+
+    patches = [
+        patch.object(kicad_backend, "find_kicad", return_value=k),
+        patch.object(router_backend, "find_freerouting", return_value=Path("m.jar")),
+        patch.object(router_backend, "java_blocker", return_value=None),
+        patch.object(kicad_backend, "build_board", side_effect=fake_build),
+        patch.object(kicad_backend, "export_dsn", return_value=(True, "DSN")),
+        patch.object(router_backend, "route", side_effect=route),
+        patch.object(kicad_backend, "import_ses", return_value=(True, "TRACKS: 1")),
+        patch.object(kicad_backend, "preview_from_pcb", return_value={"pads": _pads(spec)}),
+        patch.object(kicad_backend, "drc", return_value={"ok": True, "violations": 0, "unconnected": 0}),
+        patch.object(kicad_backend, "export_fab", side_effect=fake_fab),
+        patch.object(kicad_backend, "apply_local_traces", side_effect=fake_apply),
+        patch.object(kicad_backend, "clear_tracks", side_effect=fake_clear),
+    ]
+
+    with tempfile.TemporaryDirectory(prefix="vp_local_") as td:
+        ctx = [p.start() for p in patches]
+        try:
+            def propose_place(_ctx):
+                return {"placements": [
+                    {"ref": c["ref"], "x": c["x"], "y": c["y"], "rot": c.get("rot", 0)}
+                    for c in spec["components"]
+                ], "board_mm": list(spec["size_mm"])}
+
+            def legal_hook(_ctx):
+                return _legal_gnd_stub(spec)
+
+            calls["route"] = calls["apply"] = 0
+            accepted = jobs.run_pcb_job(RC, ["in", "out"], Path(td) / "ok", agent_opts={
+                "enabled": True, "propose": propose_place, "local_traces": legal_hook, "max_repairs": 0})
+            rec = json.loads((Path(td) / "ok" / "agent" / "local-traces-1" / "result.json").read_text(encoding="utf-8"))
+            checks = json.loads((Path(td) / "ok" / "agent" / "local-traces-1" / "checks.json").read_text(encoding="utf-8"))
+            check("合法局部走线被接受且任务完成",
+                  accepted["ok"] and rec["accepted"] is True and rec["applied"] is True
+                  and calls["apply"] >= 1 and calls["route"] == 1,
+                  str(accepted.get("state")) + str(rec)[:240])
+            check("接受档案含提案、检查和取舍",
+                  (Path(td) / "ok" / "agent" / "local-traces-1" / "proposal.json").is_file()
+                  and checks.get("ok") is True and "Freerouting" in rec.get("note", ""))
+
+            def illegal_hook(_ctx):
+                pads = local_traces.estimate_pads(spec)
+                gnd = next(p for p in pads if p["ref"] == "C1" and p["net"] == "GND")
+                outp = next(p for p in pads if p["ref"] == "C1" and p["net"] == "out")
+                return {"scope": {"kind": "net", "nets": ["GND"]},
+                        "traces": [{"net": "GND", "layer": "F.Cu", "width_mm": 0.2,
+                                    "points": [[gnd["x"], gnd["y"]], [outp["x"], outp["y"]]]}]}
+
+            calls["route"] = calls["apply"] = 0
+            rejected = jobs.run_pcb_job(RC, ["in", "out"], Path(td) / "bad", agent_opts={
+                "enabled": True, "propose": propose_place, "local_traces": illegal_hook, "max_repairs": 0})
+            bad = json.loads((Path(td) / "bad" / "agent" / "local-traces-1" / "result.json").read_text(encoding="utf-8"))
+            check("非法局部走线被拒绝且不写入板，Freerouting 仍执行",
+                  rejected["ok"] and bad["accepted"] is False and bad["applied"] is False
+                  and bad["fallback"] == "proposal_rejected" and calls["apply"] == 0
+                  and calls["route"] == 1, str(bad)[:300])
+
+            def relax_hook(_ctx):
+                stub = _legal_gnd_stub(spec)
+                stub["clearance_mm"] = 0.05
+                stub["traces"][0]["width_mm"] = 0.05
+                return stub
+
+            calls["route"] = calls["apply"] = 0
+            relaxed = jobs.run_pcb_job(RC, ["in", "out"], Path(td) / "relax", agent_opts={
+                "enabled": True, "propose": propose_place, "local_traces": relax_hook, "max_repairs": 0})
+            rel = json.loads((Path(td) / "relax" / "agent" / "local-traces-1" / "checks.json").read_text(encoding="utf-8"))
+            rules_now = json.loads((Path(td) / "relax" / "input" / "rules.json").read_text(encoding="utf-8"))
+            check("放宽制造规则的局部走线被拒绝且底线不变",
+                  relaxed["ok"] and rel["ok"] is False
+                  and any(e.get("code") == "relax" for e in rel.get("errors") or [])
+                  and calls["apply"] == 0 and rules_now["track_mm"] == 0.2
+                  and rules_now["clearance_mm"] == 0.2, str(rel)[:300])
+
+            def boom(_ctx):
+                raise RuntimeError("no model")
+
+            calls["route"] = calls["apply"] = 0
+            fell = jobs.run_pcb_job(RC, ["in", "out"], Path(td) / "off", agent_opts={
+                "enabled": True, "propose": propose_place, "local_traces": boom, "max_repairs": 0})
+            off = json.loads((Path(td) / "off" / "agent" / "local-traces-1" / "result.json").read_text(encoding="utf-8"))
+            check("模型不可用时退回 Freerouting 并写明原因",
+                  fell["ok"] and off["fallback"] == "model_unavailable" and off["applied"] is False
+                  and calls["apply"] == 0 and calls["route"] == 1
+                  and "Freerouting" in off.get("note", ""), str(off)[:300])
+        finally:
+            for p in patches:
+                p.stop()
+            del ctx
+
+
+def test_real_local_trace_apply() -> None:
+    print("真实 KiCad：合法局部走线可写入并锁定；缺工具则跳过")
+    k = kicad_backend.find_kicad()
+    if k is None:
+        print("  [SKIP] 本机没有 KiCad，局部走线写入和板上 DRC 不能实测")
+        return
+    _ir, spec, rules = _placed_rc()
+    with tempfile.TemporaryDirectory(prefix="vp_local_real_") as td:
+        pcb = Path(td) / "board.kicad_pcb"
+        ok, out = kicad_backend.build_board(k, spec, pcb, Path(td), rules=rules)
+        check("真实造板成功", ok, out[-200:])
+        if not ok:
+            return
+        proposal = local_traces.validate_proposal(
+            _legal_gnd_stub(spec), spec, rules, local_traces.board_geometry(spec, None),
+            local_traces.allowed_nets(spec, rules))
+        check("真实板所用提案先通过离线检查", proposal["ok"], str(proposal["errors"])[:240])
+        wrote, detail = kicad_backend.apply_local_traces(k, pcb, proposal["normalized"], Path(td))
+        check("合法局部走线写入真实板", wrote, detail[-240:])
+        preview = kicad_backend.preview_from_pcb(pcb)
+        check("板上能读回局部走线",
+              preview is not None and len(preview.get("tracks") or []) >= 1,
+              str(None if preview is None else len(preview.get("tracks") or [])))
+        drc = kicad_backend.drc(k, pcb, Path(td) / "drc.json")
+        check("局部走线写入后没有 DRC 错误（未布通另计）",
+              drc.get("violations") == 0, str(drc)[:240])
+
+
 def test_agent_offline_hook() -> None:
     print("无工具钩子：pcb_smoke --agent-offline")
     import subprocess
@@ -395,6 +609,7 @@ def test_agent_offline_hook() -> None:
 
 def main() -> int:
     for fn in (test_constraints_fail_closed, test_legalizer, test_mocked_agent_and_repair,
+               test_local_trace_checks, test_local_trace_job_loop, test_real_local_trace_apply,
                test_lm358_candidate, test_project_rules_keep_floor, test_agent_offline_hook):
         print(f"\n== {fn.__name__} ==")
         fn()
