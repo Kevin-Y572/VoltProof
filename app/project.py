@@ -109,7 +109,8 @@ def candidate(ws, evidence: dict, canvas, base_revision: int, *, analysis=...) -
          "verdict": evidence.get("verdict", "simulated"),
          # snapshot：仿真已经跑完。验收未达标也是可比较、可采用的版本。
          "ok": bool(evidence.get("ok") or evidence.get("snapshot")),
-         "created": time.strftime("%Y-%m-%d %H:%M:%S"), "source": evidence.get("source", "")}
+         "created": time.strftime("%Y-%m-%d %H:%M:%S"), "source": evidence.get("source", ""),
+         "name": str(evidence.get("request") or p.get("name") or "")[:80]}
     f = _version_path(ws, version_id)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(v, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -169,7 +170,12 @@ def list_versions(ws) -> list[dict]:
     for f in base.glob("*.json"):
         try:
             v = json.loads(f.read_text(encoding="utf-8"))
-            versions.append({k: v.get(k) for k in ("id", "parent", "created", "source", "evidence_id", "verdict", "base_revision")})
+            item = {k: v.get(k) for k in ("id", "parent", "created", "source", "evidence_id", "verdict", "base_revision", "name")}
+            if not item.get("name") and v.get("evidence_id"):
+                from .pipeline import _load_archived_evidence
+                ev = _load_archived_evidence(ws, v.get("evidence_id") or "") or {}
+                item["name"] = str(ev.get("request") or "")[:80]
+            versions.append(item)
         except (OSError, ValueError):
             continue
     return sorted(versions, key=lambda v: v.get("created") or "", reverse=True)
@@ -189,8 +195,22 @@ def compare(ws, left_id, right_id):
         ac, bc=aa.get(key, {}), bb.get(key, {})
         av, bv=ac.get("measured"), bc.get("measured")
         rows.append({"name":(bc or ac).get("name"),"unit":(bc or ac).get("unit", ""),
+                     "metric":(bc or ac).get("metric"),
                      "left":av,"right":bv,"delta":bv-av if av is not None and bv is not None else None})
+    if not rows:
+        from .metric_labels import describe
+        left_m, right_m = a.get("metrics") or {}, b.get("metrics") or {}
+        for key in dict.fromkeys([*left_m, *right_m]):
+            av, bv = left_m.get(key), right_m.get(key)
+            label, unit = describe(key)
+            rows.append({"key": key, "name": label, "unit": unit,
+                         "left": av, "right": bv,
+                         "delta": (bv - av) if isinstance(av, (int, float)) and isinstance(bv, (int, float)) else None})
+    def _brief(version, evidence):
+        return {"id": version.get("id"), "name": version.get("name") or evidence.get("request") or "",
+                "source": version.get("source") or "", "created": version.get("created") or ""}
     return {"left_id":left_id,"right_id":right_id,"measurements":rows,
+            "left_version": _brief(left, a), "right_version": _brief(right, b),
             "left_verdict":a.get("verdict", "incomplete"),"right_verdict":b.get("verdict", "incomplete"),
             "note": i18n.t("api.cmp_note"),
             "changes":"\n".join(difflib.unified_diff(left.get("netlist", "").splitlines(),right.get("netlist", "").splitlines(),

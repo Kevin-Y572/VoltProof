@@ -91,6 +91,20 @@ def capabilities():
     }
 
 
+@router.get("/opamp-status")
+def opamp_status():
+    """PCB 页打开就能看到「换成 LM358 候选」是否适用，不必先猜要预检。"""
+    netlist = _project_netlist({"use_project": True})
+    if isinstance(netlist, JSONResponse):
+        return {"needed": False, "ready": False, "blockers": [],
+                "reason": i18n.t("pcb.realizeNeedCircuit")}
+    assessed = opamp_realize.assess(str(netlist))
+    if not assessed.get("needed"):
+        assessed = dict(assessed)
+        assessed["reason"] = i18n.t("pcb.realizeNotNeeded")
+    return assessed
+
+
 @router.post("/preflight")
 def preflight(req: dict):
     """绑定源电路网表做预检：角色分类、阻断项、端口候选、工具在场。
@@ -204,8 +218,10 @@ def create_job(req: dict):
         _prune_jobs_locked()
     ws = _active_ws()
     archive = _pcb_root(ws) / job_id
+    lang = i18n.current()
 
     def worker():
+        token = i18n.use(lang)
         try:
             result = jobs.run_pcb_job(
                 netlist, ports, archive, ws=ws, job_id=job_id,
@@ -219,6 +235,8 @@ def create_job(req: dict):
         except Exception as e:  # noqa: BLE001 —— 兜底，任务层自身不抛
             result = {"job_id": job_id, "ok": False, "state": schema.FAILED,
                       "stages": [], "blockers": [str(e)]}
+        finally:
+            i18n.reset(token)
         with _jobs_lock:
             _jobs[job_id]["result"] = result
 

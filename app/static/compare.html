@@ -56,7 +56,7 @@
 <div class="sub" data-i18n="cmp.page.sub">左侧：直接问大模型（只得到文字） · 右侧：VoltProof（每个数字都来自 ngspice 实测）。右侧在临时工作区运行，不会替换当前项目电路。</div>
 
 <div class="bar">
-  <input id="q" value="设计一个截止频率1kHz的RC低通滤波器，并告诉我它的实际增益特性">
+  <input id="q" data-i18n-value="cmp.page.q" value="设计一个截止频率1kHz的RC低通滤波器，并告诉我它的实际增益特性">
   <button id="run" data-i18n="cmp.page.run">运行对照</button>
 </div>
 
@@ -74,11 +74,13 @@
 </div>
 <div class="note" data-i18n="cmp.page.note">提示：把左侧给出的电路拿到 ngspice 里跑，参数可能是编的；右侧电路经过了真实仿真，指标是算出来的。这次演示不写入当前项目；要留下电路，请回到工作台重新运行。</div>
 
-<script src="i18n.js?v=0.4.1-ux"></script>
+<script src="i18n.js?v=0.4.4-ux"></script>
+<script src="proof.js?v=0.4.4-ux"></script>
 <script>
 const t = (k, v) => VPI18n.t(k, v);
 const tr = s => VPI18n.tr(s);
 let last = null;
+document.getElementById('q').addEventListener('input', () => { document.getElementById('q').dataset.touched = '1'; });
 document.getElementById('run').addEventListener('click', runBoth);
 async function runBoth() {
   const q = document.getElementById('q').value.trim();
@@ -111,7 +113,7 @@ function paint(l, r) {
     const d = r.value;
     const kept = d.demo === true && d.applied === false;
     rStatus(t('cmp.page.rightDone', {s: d.elapsed}) + (kept ? t('cmp.page.kept') : ''));
-    const metrics = Object.entries(d.metrics||{}).map(([k,v])=>`<span class="metric">${escapeHtml(k)} <b>${escapeHtml(v)}</b></span>`).join('');
+    const metrics = Object.entries(d.metrics||{}).map(([k,v])=> (window.VPProof && VPProof.measuredChip) ? VPProof.measuredChip(k, v) : `<span class="metric">${escapeHtml(k)} <b>${escapeHtml(v)}</b></span>`).join('');
     const wave = d.waveform_b64 ? `<img class="wave" src="data:image/png;base64,${d.waveform_b64}">` : '';
     const checks = d.checks || [];
     const checksHtml = checks.length

@@ -151,7 +151,7 @@ def render_netlist_schematic(netlist: str, out_png: str | Path,
     """确定性渲染网表为原理图 PNG。失败返回 None（调用方回退 LLM 老路）。"""
     import matplotlib
     matplotlib.use("Agg")
-    matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei",
+    matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "WenQuanYi Micro Hei",
                                               "Noto Sans CJK SC", "DejaVu Sans"]
     matplotlib.rcParams["axes.unicode_minus"] = False
     import schemdraw

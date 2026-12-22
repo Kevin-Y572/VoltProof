@@ -171,7 +171,8 @@ def _plot_family(curves, metric: str, out_frag: str, comp: str, workdir: Path, a
     import matplotlib
     matplotlib.use("Agg")
     matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei",
-                                              "Noto Sans CJK SC", "DejaVu Sans"]
+                                              "Noto Sans CJK SC", "WenQuanYi Micro Hei",
+                                              "WenQuanYi Zen Hei", "Droid Sans Fallback", "DejaVu Sans"]
     matplotlib.rcParams["axes.unicode_minus"] = False
     import matplotlib.pyplot as plt
 

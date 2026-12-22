@@ -405,6 +405,50 @@ def _run_ux_checks(tmp: Path) -> None:
     rendered = board_js.split("function renderResult", 1)[1].split("async function runInterpret", 1)[0]
     check("静态波形排在指标列表前面",
           rendered.find("waveform_b64") < rendered.find('class="metrics"'))
+    proof_js = (static / "proof.js").read_text(encoding="utf-8")
+    index_html = index
+    check("实测指标改用白话名称和单位",
+          "measuredChip" in board_js and "describeMeasured" in proof_js
+          and "v(in)_mean" not in rendered)
+    check("版本对比用可读名称，并保留网表 diff 与采用",
+          "versionLabel" in proof_js and "cmp.adoptLeft" in proof_js
+          and "cmp.netlist" in proof_js and "data-adopt-left" in proof_js)
+    check("参数扫描入口有文字，占位符是示例",
+          'data-i18n="whatif.entry"' in index_html
+          and "例如：" in messages["whatif.valuesPh"]["zh-CN"]
+          and "e.g." in messages["whatif.valuesPh"]["en"])
+    check("独立画板有模型设置入口",
+          'id="llmBtn"' in draw and 'id="llmDialog"' in draw and "llm.js" in draw)
+    check("LM358 按钮不再默认隐藏",
+          'id="pcbRealizeBtn"' in index_html
+          and 'id="pcbRealizeBtn" data-i18n="pcb.realize" style="display:none"' not in index_html
+          and "pcbRealizeHint" in index_html)
+    check("对照页预填题目可随语言切换",
+          'data-i18n-value="cmp.page.q"' in compare)
+    check("英文版本对比不再只写 Compare",
+          messages["btn.compare"]["en"] != "Compare")
+    from app.metric_labels import describe
+    label, unit = describe("v(out)_vpp")
+    check("峰峰值标签带伏特", "峰峰" in label and unit == "V", f"{label} {unit}")
+    tok = i18n.use("en")
+    try:
+        en_label, en_unit = describe("v(out)_thd")
+        check("英文 THD 标签可读", "THD" in en_label and "v(out)" in en_label, en_label)
+        check("启动缺目录的文案存在", bool(i18n.t("cli.workspaceMissing", path="/no/such")))
+    finally:
+        i18n.reset(tok)
+    from app.cli import _check_workspace
+    missing = Path(tempfile.mkdtemp(prefix="vp-missing-")) / "nope"
+    os.environ["VOLTPROOF_WORKSPACE"] = str(missing)
+    try:
+        try:
+            _check_workspace()
+            raised = False
+        except SystemExit as exc:
+            raised = "不存在" in str(exc)
+        check("缺工作区目录时启动检查直接失败", raised)
+    finally:
+        os.environ.pop("VOLTPROOF_WORKSPACE", None)
 
 
 def main() -> int:

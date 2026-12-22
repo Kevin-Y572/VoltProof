@@ -50,7 +50,7 @@ sudo apt install ./dist/voltproof_*.deb
 voltproof
 ```
 
-请在要安装的那台机器上构建，并使用相同的 Python 次版本。构建脚本是 `scripts/build_linux_deb.py`，可以重复运行。数据在 `~/.local/share/voltproof`，模型设置在 `~/.config/voltproof/settings.json`。打包和 PCB 的逐步说明见 [docs/LINUX.md](docs/LINUX.md)。
+没有现成的 `.deb` 下载，需要自己构建。请在要安装的那台机器上构建。脚本会按构建时的 Python 次版本打进依赖，安装包也要求同一个次版本。用 Python 3.13 构建的包，装不到 Ubuntu 22.04（Python 3.10）或 Ubuntu 24.04（Python 3.12）。构建脚本是 `scripts/build_linux_deb.py`。数据在 `~/.local/share/voltproof`，模型设置在 `~/.config/voltproof/settings.json`。打包和 PCB 的逐步说明见 [docs/LINUX.md](docs/LINUX.md)。
 
 ### Windows
 
@@ -61,11 +61,11 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 Windows 便携 zip 是另一条构建：`python scripts/build_portable.py`。
 
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)，点「示例」，再点「仿真」，就能看到一个 RC 低通的真实波形。这一步不用配置模型密钥。
+打开启动时打印的地址。用 `uvicorn ... --port 8000` 时就是 [http://127.0.0.1:8000](http://127.0.0.1:8000)。`voltproof` 在 8000 空闲时用 8000，否则顺延到下一个空端口，并打印工作台、`/draw.html` 和 `/compare.html`。可用 `--port` 固定端口。点「示例」，再点「仿真」，就能看到一个 RC 低通的真实波形。这一步不用配置模型密钥。
 
 工作台默认是简体中文。顶栏的「中文 / English」可以切换界面语言，选择会被记住。
 
-也可以先执行 `pip install .`，再运行 `voltproof`。Linux 的 `.deb` 提供同一个命令。
+也可以先执行 `pip install .`，再运行 `voltproof` 或 `voltproof --port 8000`。Linux 的 `.deb` 提供同一个命令。如果 `VOLTPROOF_WORKSPACE` 指向不存在的目录，启动会直接报错，不会先打印已启动。
 
 | 页面 | 地址 |
 | --- | --- |

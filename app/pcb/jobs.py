@@ -23,6 +23,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .. import i18n
 from ..circuit_ir import netlist_to_ir
 from . import agent, connectivity, constraints, kicad_backend, parts, router_backend, schema, versions
 from .constraints import ConstraintError
@@ -151,9 +152,10 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
         (archive / "checks").mkdir(exist_ok=True)
         (archive / "checks" / "constraints.json").write_text(
             json.dumps(prepared["rules"], ensure_ascii=False, indent=2), encoding="utf-8")
-        return (f"{len(prepared['rules']['net_classes'])} 个网络类，"
-                f"{len(prepared['rules']['groups'])} 个功能组，"
-                f"{len(prepared['rules']['proximity'])} 条近距")
+        return i18n.t("pcb.intent.summary",
+                      classes=len(prepared["rules"]["net_classes"]),
+                      groups=len(prepared["rules"]["groups"]),
+                      prox=len(prepared["rules"]["proximity"]))
 
     @stage("place", schema.READY)
     def s_place():
@@ -175,9 +177,16 @@ def run_pcb_job(netlist: str, ports: list[str], archive: Path, *,
                            ensure_ascii=False, indent=2), encoding="utf-8")
             raise ValueError("布局约束无法满足：" + "；".join(result["blockers"][:3]))
         mapped["spec"] = record["spec"]
-        note = record["source"]
+        source_key = "pcb.place." + str(record.get("source") or "signal_flow")
+        note = i18n.t(source_key)
+        if note == source_key:
+            note = str(record.get("source") or "")
         if record.get("fallback"):
-            note += f"（回退：{record['fallback']}）"
+            reason_key = "pcb.place.reason." + str(record["fallback"])
+            reason = i18n.t(reason_key)
+            if reason == reason_key:
+                reason = str(record["fallback"])
+            note = i18n.t("pcb.place.fallback", source=note, reason=reason)
         return note
 
     try:

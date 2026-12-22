@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from . import i18n
+from .metric_labels import describe
 from .workspace import Workspace
 
 _STYLE = """\
@@ -85,8 +86,9 @@ def _round_html(ws: Workspace, idx: int, request: str, ev: dict) -> str:
         parts.append(f"<table><tr><th>{_e(i18n.t('report.judge'))}</th><th>{_e(i18n.t('report.check'))}</th><th>{_e(i18n.t('check.col.measured'))}</th></tr>{rows}</table>")
     metrics = ev.get("metrics") or {}
     if metrics:
-        rows = "".join(f"<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>"
-                       for k, v in list(metrics.items())[:14])
+        rows = "".join(
+            f"<tr><td>{_e(describe(k)[0])}</td><td>{_e(v)}{(' ' + _e(describe(k)[1])) if describe(k)[1] else ''}</td></tr>"
+            for k, v in list(metrics.items())[:14])
         parts.append(f"<table><tr><th>{_e(i18n.t('chat.metrics'))}</th><th>{_e(i18n.t('report.value'))}</th></tr>{rows}</table>")
     if docs:
         sch = _img_tag(docs / "schematic.png")

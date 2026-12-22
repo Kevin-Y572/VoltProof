@@ -88,9 +88,15 @@ def _readme_debian() -> str:
 本包提供工作台、画板、对照页和 ngspice 仿真。启动：
 
     voltproof
+    voltproof --port 8000
 
-浏览器会打开 http://127.0.0.1:8000 。数据在 ~/.local/share/voltproof ，
+启动后以打印出的地址为准。8000 被占用时会改用后面的空端口。
+工作台、/draw.html 和 /compare.html 都会列出来。
+数据在 ~/.local/share/voltproof ，
 模型设置在 ~/.config/voltproof/settings.json 。
+本包没有公开发布的下载，需要在目标机器上自行构建。
+依赖按构建时的 Python 次版本打包，不能把 3.13 上构建的包装到
+Ubuntu 22.04 或 24.04。
 
 PCB 导出（实验性）不包含在本包内。需要 KiCad 10.x、Java 21+、
 Freerouting JVM JAR（Java 21 用 freerouting-2.1.0.jar）。
@@ -177,7 +183,10 @@ def main() -> int:
         deb.unlink()
     subprocess.check_call(["dpkg-deb", "--root-owner-group", "--build", str(STAGE), str(deb)])
     subprocess.check_call(["dpkg-deb", "-I", str(deb)])
+    py = f"{sys.version_info.major}.{sys.version_info.minor}"
     print(f"\n已生成 {deb}")
+    print(f"这个包按 Python {py} 构建，只能装到同样次版本的系统上。")
+    print("没有公开发布的下载。Ubuntu 22.04 / 24.04 请在那台机器上重新构建。")
     print(f"安装：sudo apt install ./{deb.relative_to(REPO)}")
     return 0
 

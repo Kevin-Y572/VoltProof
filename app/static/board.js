@@ -70,8 +70,20 @@ function isDefaultTitle(name) {
   const raw = String(name || "").trim();
   return raw === "未命名电路" || raw === "Untitled circuit";
 }
+function isDemoTitle(name) {
+  const raw = String(name || "").trim();
+  return raw === "RC 低通滤波器示例" || raw === "RC low-pass example";
+}
+function displayNetlist(netlist) {
+  return String(netlist || "").split("\n").map((line, index) => {
+    if (index !== 0 || !line.startsWith("*")) return line;
+    const body = line.replace(/^\*\s*/, "");
+    const translated = trs(body);
+    return translated === body ? line : "* " + translated;
+  }).join("\n");
+}
 function applyTitle(name) {
-  $("title").value = !name || isDefaultTitle(name) ? tt("untitled") : name;
+  $("title").value = !name || isDefaultTitle(name) ? tt("untitled") : (isDemoTitle(name) ? tt("demo.title") : name);
 }
 function projectPayload() {
   return {name:$("title").value || tt("untitled"), canvas:{comps,wires,labels},
@@ -897,13 +909,13 @@ function renderResult(d, stamp, quiet) {
   lastResultTask=d.task_id || "";
   $("aiBtn").disabled = !ok;
   const chips = Object.entries(d.metrics || {}).slice(0, 14)
-    .map(([k, v]) => `<span class="metric">${esc(k)} = <b>${typeof v === "number" ? (+v.toPrecision(4)) : esc(v)}</b></span>`).join("");
+    .map(([k, v]) => VPProof.measuredChip(k, v)).join("");
   const anKey = {op:"analysis.op", tran:"analysis.tran", ac:"analysis.ac"}[d.analysis];
   verifiedHTML = `<div class="evidence">
     <div class="verdict ${d.verdict === "passed" ? "ok" : ""}">${VPProof.label(d)}　<span style="color:var(--dim);font-weight:400;font-size:12px">${d.analysis ? esc(tt("result.analysis", {name: anKey ? tt(anKey) : d.analysis})) + " · " : ""}${esc(tt("result.elapsed", {s: d.elapsed ?? "–"}))}</span></div>
     ${VPProof.checks(d)}${VPProof.details({...d, candidate_id:undefined})}
     ${d.errors && d.errors.length ? `<div class="errbox">${d.errors.map(x => esc(trs(x))).join("<br>")}${d.hint ? `<br><span class="h">↳ ${esc(trs(d.hint))}</span>` : ""}</div>` : ""}
-    ${d.waveform_b64 ? `<img class="wave" src="data:image/png;base64,${d.waveform_b64}" alt="${esc(tt("chat.waveAlt"))}">` : ""}
+    ${d.waveform_b64 ? `<div class="whatif-chart-title">${esc(isDemoTitle($("title").value) ? tt("demo.title") : ($("title").value || tt("untitled")))}</div><img class="wave" src="data:image/png;base64,${d.waveform_b64}" alt="${esc(tt("chat.waveAlt"))}">` : ""}
     ${chips ? `<div class="metrics">${chips}</div>` : ""}
     ${d.schematic_b64 ? `<img class="sch" src="data:image/png;base64,${d.schematic_b64}" alt="${esc(tt("chat.schAlt"))}">` : ""}
     <div id="interpBox"></div>
@@ -911,7 +923,7 @@ function renderResult(d, stamp, quiet) {
         <button class="btn" id="aiBtn2">${esc(tt("ai.explain"))}</button>
         <a class="btn" href="/" target="_blank" style="text-decoration:none" title="${esc(tt("result.chatTip"))}">${esc(tt("result.chat"))}</a>
       </div>` : ""}
-    <details><summary>${esc(tt("chat.netlist.repro"))}</summary><pre>${esc(d.netlist || "")}</pre></details>
+    <details><summary>${esc(tt("chat.netlist.repro"))}</summary><pre>${esc(displayNetlist(d.netlist || ""))}</pre></details>
     ${d.task_id ? `<div class="hints" style="margin-top:6px">${esc(tt("result.task", {id: d.task_id}))}</div>` : ""}
   </div>`;
   lastResult = {data: d, stamp: stamp || circuitStamp()};
@@ -1125,7 +1137,7 @@ async function restoreRounds() {
   // 项目时间线：全部任务档案（新在前），按 source 区分图标；本地 rounds 排在更后
   try {
     const d = await (await fetch("/api/ws/tasks")).json();
-    const fromTasks = (d.tasks || []).slice(0, 30).map(task => {
+    const fromTasks = (d.tasks || []).filter(task => task.source !== "whatif-point").slice(0, 30).map(task => {
       const src = task.source || "chat";
       const kind = src === "draw-sim" || src === "whatif" || src === "whatif-point" ? "sim" : (src === "draw-ai" ? "ai" : "chat");
       const text = (task.request || "").replace(/^画板仿真：/, "").replace(/^Canvas simulation: /, "");
@@ -1164,6 +1176,8 @@ loadProject();
 document.addEventListener("vp-lang", () => {
   if (isDefaultTitle($("title").value)) {
     $("title").value = tt("untitled");
+  } else if (isDemoTitle($("title").value)) {
+    $("title").value = tt("demo.title");
     // 只改默认标题的语言，不算电路被编辑，也不另存一版。
     if (projectLoaded) lastSavedPayload = JSON.stringify(projectPayload());
   }

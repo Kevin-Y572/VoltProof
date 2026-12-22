@@ -6,7 +6,7 @@
   let catalog = {};
   try {
     const xhr = new XMLHttpRequest();
-    xhr.open("GET", "messages.json?v=0.4.1-ux", false);
+    xhr.open("GET", "messages.json?v=0.4.3-ux", false);
     xhr.send(null);
     if (xhr.status === 200 || xhr.status === 0) catalog = JSON.parse(xhr.responseText);
   } catch (e) {
@@ -84,6 +84,12 @@
     root.querySelectorAll("[data-i18n-html]").forEach(function (el) { el.innerHTML = t(el.getAttribute("data-i18n-html")); });
     root.querySelectorAll("[data-i18n-title]").forEach(function (el) { el.title = t(el.getAttribute("data-i18n-title")); });
     root.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) { el.placeholder = t(el.getAttribute("data-i18n-placeholder")); });
+    root.querySelectorAll("[data-i18n-value]").forEach(function (el) {
+      const next = t(el.getAttribute("data-i18n-value"));
+      const prev = el.getAttribute("data-i18n-value-current") || el.defaultValue || el.value;
+      if (!el.dataset.touched || el.value === prev) el.value = next;
+      el.setAttribute("data-i18n-value-current", next);
+    });
     root.querySelectorAll("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
     if (document.documentElement) document.documentElement.lang = apiLang();
     const titleKey = document.body && document.body.getAttribute("data-title-key");
