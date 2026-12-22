@@ -70,6 +70,66 @@ window.VPProof = (() => {
   }
   const num = x => x == null ? t("check.unmeasured") : Number(x).toLocaleString(VPI18n.lang() === "en" ? "en" : "zh-CN", {maximumSignificantDigits:6});
   function metricLabel(key) { return METRIC_KEYS[key] ? t(METRIC_KEYS[key]) : key; }
+  function signalUnit(name) { return /^i\(/i.test(String(name || "")) ? "A" : "V"; }
+  function describeMeasured(key) {
+    const raw = String(key || "");
+    if (raw === "frequency_start_Hz") return {label: t("meas.fstart"), unit: "Hz"};
+    if (raw === "frequency_stop_Hz") return {label: t("meas.fstop"), unit: "Hz"};
+    if (raw.startsWith("ratio_")) {
+      const rest = raw.slice(6);
+      let splitAt = -1;
+      for (const marker of ["_v(", "_i(", "_V(", "_I("]) {
+        const found = rest.lastIndexOf(marker);
+        if (found > splitAt) splitAt = found;
+      }
+      if (splitAt > 0) return {label: t("meas.ratio", {a: rest.slice(splitAt + 1), b: rest.slice(0, splitAt)}), unit: ""};
+      return {label: t("meas.ratio_plain"), unit: ""};
+    }
+    const suffixes = [
+      ["_phase_min_deg", "meas.phase_min", "°"], ["_phase_max_deg", "meas.phase_max", "°"],
+      ["_magnitude_min", "meas.mag_min", null], ["_magnitude_max", "meas.mag_max", null],
+      ["_freq_Hz", "meas.freq", "Hz"], ["_mean", "meas.mean", null], ["_max", "meas.max", null],
+      ["_min", "meas.min", null], ["_vpp", "meas.vpp", null], ["_rms", "meas.rms", null],
+      ["_thd", "meas.thd", ""],
+    ];
+    for (const [suffix, labelKey, unit] of suffixes) {
+      if (raw.endsWith(suffix) && raw.length > suffix.length) {
+        const sig = raw.slice(0, -suffix.length);
+        return {label: t(labelKey, {sig}), unit: unit == null ? signalUnit(sig) : unit};
+      }
+    }
+    return {label: raw, unit: ""};
+  }
+  function formatMeasuredNumber(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return String(+value.toPrecision(4));
+    return String(value ?? "");
+  }
+  function measuredChip(key, value) {
+    const info = describeMeasured(key);
+    const shown = formatMeasuredNumber(value) + (info.unit ? " " + info.unit : "");
+    return `<span class="metric" title="${esc(key)}">${esc(info.label)} = <b>${esc(shown)}</b></span>`;
+  }
+  function measuredLine(key, value) {
+    const info = describeMeasured(key);
+    const shown = formatMeasuredNumber(value) + (info.unit ? " " + info.unit : "");
+    return `<div class="metric" title="${esc(key)}">${esc(info.label)} <b>${esc(shown)}</b></div>`;
+  }
+  function whatifUnit(metric) {
+    if (metric === "gain") return t("unit.gain");
+    if (metric === "freq" || metric === "fc") return "Hz";
+    if (metric === "vpp" || metric === "mean" || metric === "rms") return "V";
+    return "";
+  }
+  function versionSource(source) {
+    const key = "cmp.source." + (source || "other");
+    const label = t(key);
+    return label === key ? t("cmp.source.other") : label;
+  }
+  function versionLabel(v) {
+    const name = tr(String((v && (v.name || v.title)) || "").trim()) || t("cmp.unnamed");
+    const bits = [name, versionSource(v && v.source), v && v.created, v && v.id ? v.id.slice(0, 8) : ""];
+    return bits.filter(Boolean).join(" · ");
+  }
   function showUnit(c) { return c && c.metric === "gain" ? t("unit.gain") : ((c && c.unit) || ""); }
   function showTarget(c) {
     let label = String((c && (c.target_label || c.target)) || "");
@@ -117,21 +177,65 @@ window.VPProof = (() => {
   }
   function comparison(d) {
     if(!d?.left_id) return '';
-    return `<div class="hints">${esc(tr(d.note))}</div><table class="proof-table"><tr><th>${esc(t("check.col.metric"))}</th><th>${esc(d.left_id.slice(0,8))}</th><th>${esc(d.right_id.slice(0,8))}</th><th>${esc(t("cmp.col.change"))}</th></tr>${(d.measurements || []).map(m=>`<tr><td>${esc(tr(m.name))} ${esc(m.metric === "gain" ? t("unit.gain") : (m.unit || ""))}</td><td>${num(m.left)}</td><td>${num(m.right)}</td><td>${num(m.delta)}</td></tr>`).join('')}</table>`;
+    const leftHead = d.left_version ? versionLabel(d.left_version) : (d.left_label || d.left_id.slice(0,8));
+    const rightHead = d.right_version ? versionLabel(d.right_version) : (d.right_label || d.right_id.slice(0,8));
+    const rows = (d.measurements || []).map(m => {
+      const info = m.key ? describeMeasured(m.key) : null;
+      const name = info && info.label !== m.key ? info.label : tr(m.name || m.key || "");
+      const unit = m.metric === "gain" ? t("unit.gain") : (m.unit || (info && info.unit) || "");
+      return `<tr><td>${esc(name)}${unit ? " (" + esc(unit) + ")" : ""}</td><td>${num(m.left)}</td><td>${num(m.right)}</td><td>${num(m.delta)}</td></tr>`;
+    }).join("");
+    const table = rows
+      ? `<table class="proof-table"><tr><th>${esc(t("check.col.metric"))}</th><th>${esc(leftHead)}</th><th>${esc(rightHead)}</th><th>${esc(t("cmp.col.change"))}</th></tr>${rows}</table>`
+      : `<p class="hints">${esc(t("cmp.noMetrics"))}</p>`;
+    return `<div class="hints">${esc(tr(d.note))}</div><div class="hints">${esc(t("cmp.metrics"))}</div>${table}`;
   }
   async function compareVersions() {
     await window.VPBoard?.flushProject();
-    const d=await(await fetch('/api/project/versions')).json();
+    const [d, project] = await Promise.all([
+      (await fetch('/api/project/versions')).json(),
+      (await fetch('/api/project')).json(),
+    ]);
     const versions=d.versions || [];
     const dlg=document.createElement('dialog');dlg.className='proof-dialog';
-    dlg.innerHTML=`<h3 data-i18n="cmp.title">${esc(t("cmp.title"))}</h3><p class="hints" data-i18n="cmp.help">${esc(t("cmp.help"))}</p><select data-left>${versions.map(v=>`<option value="${v.id}">${esc(v.id.slice(0,8)+' '+v.source+' '+v.created)}</option>`).join('')}</select><select data-right>${versions.map(v=>`<option value="${v.id}">${esc(v.id.slice(0,8)+' '+v.source+' '+v.created)}</option>`).join('')}</select><button class="btn" data-compare data-i18n="cmp.run">${esc(t("cmp.run"))}</button><button class="btn" data-close data-i18n="cmp.close">${esc(t("cmp.close"))}</button><div data-result></div>`;
+    const options = versions.map(v=>`<option value="${esc(v.id)}">${esc(versionLabel(v))}</option>`).join("");
+    dlg.innerHTML=`<h3 data-i18n="cmp.title">${esc(t("cmp.title"))}</h3><p class="hints" data-i18n="cmp.help">${esc(t("cmp.help"))}</p><div class="cmp-picks"><select data-left>${options}</select><select data-right>${options}</select></div><div class="rowbtns"><button class="btn" data-compare data-i18n="cmp.run">${esc(t("cmp.run"))}</button><button class="btn" data-adopt-left>${esc(t("cmp.adoptLeft"))}</button><button class="btn" data-adopt-right>${esc(t("cmp.adoptRight"))}</button><button class="btn" data-close data-i18n="cmp.close">${esc(t("cmp.close"))}</button></div><div data-result></div>`;
     if(versions.length>1)dlg.querySelector('[data-left]').selectedIndex=1;
+    const syncAdopt = () => {
+      const left = dlg.querySelector('[data-left]').value;
+      const right = dlg.querySelector('[data-right]').value;
+      const current = project.version_id || "";
+      dlg.querySelector('[data-adopt-left]').disabled = !left || left === current;
+      dlg.querySelector('[data-adopt-right]').disabled = !right || right === current;
+      dlg.querySelector('[data-adopt-left]').textContent = left === current ? t("cmp.current") : t("cmp.adoptLeft");
+      dlg.querySelector('[data-adopt-right]').textContent = right === current ? t("cmp.current") : t("cmp.adoptRight");
+    };
+    dlg.querySelector('[data-left]').onchange = syncAdopt;
+    dlg.querySelector('[data-right]').onchange = syncAdopt;
+    syncAdopt();
     dlg.querySelector('[data-close]').onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove());
+    const adopt = async (side) => {
+      const id = dlg.querySelector(side).value;
+      if (!id) return;
+      try {
+        await applyVersion(id, project.revision);
+        dlg.close();
+      } catch (e) {
+        dlg.querySelector('[data-result]').innerHTML = `<div class="proof-warning">${esc(e.message)}</div>`;
+      }
+    };
+    dlg.querySelector('[data-adopt-left]').onclick = () => adopt('[data-left]');
+    dlg.querySelector('[data-adopt-right]').onclick = () => adopt('[data-right]');
     dlg.querySelector('[data-compare]').onclick=async()=>{
       const target=dlg.querySelector('[data-result]');
       try {const params=new URLSearchParams({left_id:dlg.querySelector('[data-left]').value,right_id:dlg.querySelector('[data-right]').value});
         const r=await fetch('/api/project/compare?'+params);const c=await r.json();if(!r.ok)throw new Error(c.error);
-        target.innerHTML=comparison(c)+`<details open><summary>${esc(t("cmp.netlist"))}</summary><pre>${esc(c.changes)}</pre></details>`;
+        const shown = String(c.changes || "").split("\n").map(line => {
+          const m = line.match(/^([ +\-])?\*?\s*(.* -- VoltProof (?:画板生成|canvas))$/);
+          return m ? line.replace(m[2], tr(m[2])) : line;
+        }).join("\n");
+        const diff = shown.trim() ? `<pre>${esc(shown)}</pre>` : `<p class="hints">${esc(t("cmp.noDiff"))}</p>`;
+        target.innerHTML=comparison(c)+`<details open><summary>${esc(t("cmp.netlist"))}</summary>${diff}</details>`;
       }catch(e){target.textContent=e.message;}
     };
     document.body.append(dlg);dlg.showModal();
@@ -218,9 +322,13 @@ window.VPProof = (() => {
         row.innerHTML = `<span class="hints">${esc(t("req.keep", {name: s.name || s.metric, target: s.target, unit: s.unit || ""}))}</span><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
       } else {
         row.dataset.name = s.name || "";
-        row.innerHTML = `<select data-metric>${Object.keys(metrics).map(k=>`<option value="${k}" ${s.metric===k?"selected":""}>${esc(metricLabel(k))}</option>`).join("")}</select><select data-op>${ops.map(([k,key])=>`<option value="${k}" ${s.op===k?"selected":""}>${esc(t(key))}</option>`).join("")}</select><span data-component-wrap><label><span data-i18n="req.ref">${esc(t("req.ref"))}</span> <input data-component value="${esc(s.component || "")}"></label><label><span data-i18n="req.unit">${esc(t("req.unit"))}</span> <input data-unit value="${esc(s.unit || "")}"></label></span><label><span data-i18n="req.target">${esc(t("req.target"))}</span> <input data-target type="number" step="any" value="${esc(s.target)}"></label><label><span data-i18n="req.tol">${esc(t("req.tol"))}</span> <input data-tol type="number" min="0" max="100" value="${(s.tol ?? .05)*100}"></label><label><span data-i18n="req.out">${esc(t("req.out"))}</span> <input data-out value="${esc(s.out || "out")}"></label><label><span data-i18n="req.in">${esc(t("req.in"))}</span> <input data-in value="${esc(s.in || "in")}"></label><select data-filter><option value="lowpass">${esc(t("req.lowpass"))}</option><option value="highpass" ${s.filter_type==="highpass"?"selected":""}>${esc(t("req.highpass"))}</option></select><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
+        row.innerHTML = `<label class="req-metric"><span>${esc(t("check.col.metric"))}</span><select data-metric>${Object.keys(metrics).map(k=>`<option value="${k}" ${s.metric===k?"selected":""}>${esc(metricLabel(k))}</option>`).join("")}</select></label><label class="req-op"><span>${esc(t("check.col.judge"))}</span><select data-op>${ops.map(([k,key])=>`<option value="${k}" ${s.op===k?"selected":""}>${esc(t(key))}</option>`).join("")}</select></label><span data-component-wrap><label><span data-i18n="req.ref">${esc(t("req.ref"))}</span> <input data-component value="${esc(s.component || "")}"></label><label><span data-i18n="req.unit">${esc(t("req.unit"))}</span> <input data-unit value="${esc(s.unit || "")}"></label></span><label><span data-i18n="req.target">${esc(t("req.target"))}</span> <input data-target type="number" step="any" value="${esc(s.target)}"></label><label><span data-i18n="req.tol">${esc(t("req.tol"))}</span> <input data-tol type="number" min="0" max="100" value="${(s.tol ?? .05)*100}"></label><label><span data-i18n="req.out">${esc(t("req.out"))}</span> <input data-out value="${esc(s.out || "out")}"></label><label><span data-i18n="req.in">${esc(t("req.in"))}</span> <input data-in value="${esc(s.in || "in")}"></label><label class="req-filter"><span>${esc(t("metric.fc.short"))}</span><select data-filter><option value="lowpass">${esc(t("req.lowpass"))}</option><option value="highpass" ${s.filter_type==="highpass"?"selected":""}>${esc(t("req.highpass"))}</option></select></label><button class="btn" data-remove>${esc(t("req.remove"))}</button>`;
         const metricSel = row.querySelector("[data-metric]");
-        const sync = () => { row.querySelector("[data-component-wrap]").hidden = metricSel.value !== "component_value"; };
+        const sync = () => {
+          row.querySelector("[data-component-wrap]").hidden = metricSel.value !== "component_value";
+          const filter = row.querySelector(".req-filter");
+          if (filter) filter.hidden = metricSel.value !== "fc";
+        };
         metricSel.addEventListener("change", sync);
         sync();
       }
@@ -267,5 +375,5 @@ window.VPProof = (() => {
       }
     });
   });
-  return {esc, label, checks, details, comparison, compareVersions, applyVersion, editRequirements, requirementFromEditor, resultClass, clearsDirty, gridFromPointer, projectLoadPanel};
+  return {esc, label, checks, details, comparison, compareVersions, applyVersion, editRequirements, requirementFromEditor, resultClass, clearsDirty, gridFromPointer, projectLoadPanel, describeMeasured, measuredChip, measuredLine, whatifUnit, versionLabel};
 })();

@@ -19,13 +19,13 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-打开：
+`uvicorn` 示例固定 8000。`voltproof` 从 8000 起找空闲端口，并以启动时打印的地址为准。打开：
 
 | 页面 | 地址 |
 | --- | --- |
-| 工作台 | http://127.0.0.1:8000 |
-| 独立画板 | http://127.0.0.1:8000/draw.html |
-| 同题对照 | http://127.0.0.1:8000/compare.html |
+| 工作台 | 启动输出里的地址，默认常为 http://127.0.0.1:8000 |
+| 独立画板 | 同一地址加 `/draw.html` |
+| 同题对照 | 同一地址加 `/compare.html` |
 
 点「示例」，再点「仿真」，应看到 RC 低通的真实波形。这一步不需要模型密钥，也不需要 KiCad。
 
@@ -37,12 +37,13 @@ export VOLTPROOF_NGSPICE=/usr/bin/ngspice
 
 ## 2. 构建并安装 .deb
 
-脚本：`scripts/build_linux_deb.py`。在要安装的机器上运行，Python 次版本须与安装目标一致。需要 `python3`、`python3-pip`、`dpkg-deb`，以及能访问 PyPI 的网络。脚本本身不用 root。
+脚本：`scripts/build_linux_deb.py`。没有现成安装包可下载，需要自己构建。在要安装的机器上运行，Python 次版本须与安装目标一致。用 Python 3.13 构建的包要求 `python3 (>= 3.13, << 3.14)`，因此装不到 Ubuntu 22.04（3.10）或 24.04（3.12）；请在对应系统上构建。需要 `python3`、`python3-pip`、`dpkg-deb`，以及能访问 PyPI 的网络。脚本本身不用 root。
 
 ```bash
 python3 scripts/build_linux_deb.py
 sudo apt install ./dist/voltproof_*.deb
 voltproof
+# 或固定端口：voltproof --port 8000
 ```
 
 包内有：

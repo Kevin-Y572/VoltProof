@@ -25,7 +25,8 @@
   // —— 页签可见性（首次进入才拉数据）——
   let inited = false;
   function setVisible(v) {
-    if (v && !inited) { inited = true; refreshCaps(); refreshVersions(); }
+    if (v && !inited) { inited = true; refreshCaps(); refreshVersions(); refreshOpamp(); }
+    else if (v) refreshOpamp();
   }
   $('pcbBtn').addEventListener('click', () => {
     // 宽屏 header 按钮 = toggle（窄屏由 tabbar 三选一）
@@ -109,8 +110,7 @@
           groups: cs.groups, prox: cs.proximity, classes: (cs.net_classes || []).join(', ') || '—'})) + '</div>';
       }
       out.innerHTML = html;
-      const realize = $('pcbRealizeBtn');
-      if (realize) realize.style.display = pre.opamp_realize && pre.opamp_realize.needed ? '' : 'none';
+      applyOpampStatus(pre.opamp_realize || {});
       $('pcbRunBtn').disabled = pre.blockers.length > 0 || pre.tools_ready !== true;
     } catch (e) {
       out.innerHTML = '<span style="color:var(--warn)">' + e.message + '</span>';
@@ -500,6 +500,31 @@
     $('pcbRerouteBtn').disabled = false;
   }
 
+  function applyOpampStatus(st) {
+    const btn = $('pcbRealizeBtn');
+    const hint = $('pcbRealizeHint');
+    if (!btn) return;
+    btn.style.display = '';
+    const needed = !!(st && st.needed);
+    const ready = !!(st && st.ready);
+    btn.disabled = !(needed && ready);
+    if (!hint) return;
+    if (st && st.reason && !needed) hint.textContent = trs(st.reason);
+    else if (needed && ready) hint.textContent = tt('pcb.realizeReady');
+    else if (needed) {
+      const msg = (st.blockers || []).map(b => (b.ref ? b.ref + '：' : '') + (b.reason || '')).join('；');
+      hint.textContent = tt('pcb.realizeBlocked', {msg: msg || tt('pcb.realizeHint')});
+    } else hint.textContent = tt('pcb.realizeNotNeeded');
+  }
+
+  async function refreshOpamp() {
+    try {
+      applyOpampStatus(await api('/api/pcb/opamp-status'));
+    } catch (e) {
+      applyOpampStatus({ needed: false, ready: false, reason: e.message || tt('pcb.realizeNeedCircuit') });
+    }
+  }
+
   // —— 绑定 ——
   $('pcbPreBtn').addEventListener('click', doPreflight);
   $('pcbRealizeBtn').addEventListener('click', realizeOpamp);
@@ -541,6 +566,7 @@
     if (!inited) return;
     refreshCaps();
     refreshVersions();
+    refreshOpamp();
     if (pre) doPreflight();
     updateToolbar();
     if (selectedRef) selectRef(selectedRef);

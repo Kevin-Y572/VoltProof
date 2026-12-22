@@ -61,7 +61,12 @@ def use(lang: str):
 
 
 def reset(token) -> None:
-    _LANG.reset(token)
+    try:
+        _LANG.reset(token)
+    except ValueError:
+        # 新版 Starlette 可能在另一个 Context 里结束 SSE 生成器。
+        # token 对不上时保持当前语言，不要让流式响应以 500 收尾。
+        pass
 
 
 def _normalize(lang: str | None) -> str:

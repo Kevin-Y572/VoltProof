@@ -99,8 +99,7 @@ def verify_drawn(netlist: str, title: str, workspace, *, requirements=None, expe
         result["validation"]["measurement"] = "failed"
         return _fail("measure", [i18n.t("api.parse_wave", msg=e)], i18n.t("api.evidence_bad"), i18n.t("api.evidence_hint"))
     try:
-        result["waveform_b64"] = _b64_png(render_wave(tr, doc_dir / "wave.png",
-                                                      title=title[:40]))
+        result["waveform_b64"] = _b64_png(render_wave(tr, doc_dir / "wave.png", title=""))
     except Exception as e:
         result["warnings"].append(i18n.t("api.wave_png", msg=e))
     result["checks"] = specs.evaluate(tr, requirements, netlist)

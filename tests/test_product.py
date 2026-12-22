@@ -284,6 +284,22 @@ class ProductTest(unittest.TestCase):
         row=result["comparison"]["measurements"][0]
         self.assertGreater(row["right"],row["left"]*9)
 
+    def test_version_compare_shows_saved_metrics_without_targets(self):
+        from fastapi.testclient import TestClient
+        from app import main
+        first = draw_api.verify_drawn(DIV, "分压 A", self.ws)
+        second = draw_api.verify_drawn(DIV.replace("1k", "2k", 1), "分压 B", self.ws)
+        self.assertTrue(first["ok"] and second["ok"])
+        versions = project.list_versions(self.ws)
+        self.assertGreaterEqual(len(versions), 2)
+        self.assertTrue(any(v.get("name") for v in versions))
+        with patch.object(main, "_active_ws", self.ws), TestClient(main.app) as client:
+            compared = client.get("/api/project/compare", params={
+                "left_id": versions[1]["id"], "right_id": versions[0]["id"]}).json()
+        self.assertTrue(compared["measurements"], compared)
+        self.assertTrue(any(row.get("key") or row.get("name") for row in compared["measurements"]))
+        self.assertIn("changes", compared)
+
     def test_scan_candidates_apply_and_appear_in_project_report(self):
         from fastapi.testclient import TestClient
         from app import main

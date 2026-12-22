@@ -50,7 +50,7 @@ sudo apt install ./dist/voltproof_*.deb
 voltproof
 ```
 
-Build it on the machine that will install it, with the same Python minor version. The script is reproducible: `scripts/build_linux_deb.py`. Project data goes to `~/.local/share/voltproof`. Model settings go to `~/.config/voltproof/settings.json`. Step-by-step package and PCB notes are in [docs/LINUX.md](docs/LINUX.md).
+There is no published `.deb` download. Build the package on the machine that will install it. The script vendors Python packages for the Python minor version used to build, and the `.deb` depends on that same minor version. A package built with Python 3.13 cannot install on Ubuntu 22.04 (Python 3.10) or Ubuntu 24.04 (Python 3.12). The script is `scripts/build_linux_deb.py`. Project data goes to `~/.local/share/voltproof`. Model settings go to `~/.config/voltproof/settings.json`. Step-by-step package and PCB notes are in [docs/LINUX.md](docs/LINUX.md).
 
 ### Windows
 
@@ -61,11 +61,11 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 A Windows portable zip is a separate build: `python scripts/build_portable.py`.
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Click **Example**, then **Simulate**. You should see a real RC low-pass waveform. No model API key is needed for this.
+Open the address printed at startup. With `uvicorn ... --port 8000` that is [http://127.0.0.1:8000](http://127.0.0.1:8000). The `voltproof` command uses 8000 when it is free, otherwise the next free port, and prints the workbench, `/draw.html`, and `/compare.html` URLs. Pass `--port` to pin a port. Click **Example**, then **Simulate**. You should see a real RC low-pass waveform. No model API key is needed for this.
 
 The workbench defaults to Simplified Chinese. Use **中文 / English** in the header to switch; your choice is remembered.
 
-After `pip install .` you can also run `voltproof`. The Linux `.deb` provides the same command.
+After `pip install .` you can also run `voltproof` or `voltproof --port 8000`. The Linux `.deb` provides the same command. If `VOLTPROOF_WORKSPACE` points at a missing directory, startup stops with that error and does not print a success line first.
 
 | Page | Address |
 | --- | --- |
